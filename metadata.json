@@ -1,0 +1,6 @@
+{
+  "name": "SPY NETWORK",
+  "description": "Minimalist Cold War real-time strategy war-room game with serverless WebRTC multiplayer, covert operations, fog of war, and AI simulation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
