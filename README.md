@@ -10,8 +10,8 @@ A minimalist Cold War real-time strategy game for two players (or solo against a
 
 Once you have pushed this repository to GitHub and enabled **GitHub Pages**:
 
-- **Live Game URL (GitHub Pages):** `https://<your-github-username>.github.io/<your-repo-name>/`  
-  *(Find your exact clickable URL in GitHub under **Settings → Pages** or in the **Actions → Deploy SPY NETWORK to GitHub Pages** workflow summary.)*
+- **Live Game URL (GitHub Pages):** [https://bumblebeaver.github.io/Spy-network/](https://bumblebeaver.github.io/Spy-network/)  
+  *(Confirmed in GitHub under **Settings → Pages** and under the **Actions → Deploy SPY NETWORK to GitHub Pages** workflow summary.)*
 - **Local Development URL:** `http://localhost:3000` *(when running `npm run dev` locally)*
 - **Complete Rules Booklet (British English):** [`RULES.md`](./RULES.md)
 
