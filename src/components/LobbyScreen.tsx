@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { RoleId } from '../game/types';
 import { NetworkStatus } from '../network/peerManager';
+import { AgentXIcon, SpyIcon } from './GameIcons';
 
 interface LobbyScreenProps {
   codename: string;
@@ -112,18 +113,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {/* Top Bar */}
       <header className="relative z-10 flex items-center justify-between gap-6 px-6 md:px-10 py-4 border-b border-slate-800/80 bg-[#070A0E]/85 shrink-0">
         <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
-          <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
-            <polygon
-              points="14,2 25,8.5 25,19.5 14,26 3,19.5 3,8.5"
-              fill="rgba(244,63,94,0.14)"
-              stroke="#F43F5E"
-              strokeWidth="1.8"
-            />
-            <polygon
-              points="14,8 20,14 14,20 8,14"
-              fill="#22D3EE"
-            />
-          </svg>
+          <SpyIcon className="w-8 h-8 shrink-0" />
           <span
             className="text-2xl font-bold tracking-wider text-slate-100 whitespace-nowrap"
             style={{ fontFamily: 'var(--font-display)' }}
@@ -248,15 +238,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
               <div className="pt-4 border-t border-slate-800/80 grid grid-cols-2 gap-3 text-xs font-mono text-slate-400">
                 <div className="flex items-center gap-2">
-                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                    <polygon points="12,3 21,12 12,21 3,12" fill="#083344" stroke="#22D3EE" strokeWidth="2" />
-                  </svg>
-                  <span>3 Hunters (A, B, C)</span>
+                  <SpyIcon className="w-6 h-6 shrink-0" />
+                  <span>3 Spy Hunters (A, B, C)</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                    <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="#3F0A17" stroke="#F43F5E" strokeWidth="2" />
-                  </svg>
+                  <AgentXIcon className="w-6 h-6 shrink-0" />
                   <span>Agent X (Hidden)</span>
                 </div>
               </div>

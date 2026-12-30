@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TacticalHint } from '../game/ai';
 import {
   computePossibleAgentXCities,
   getLegalAgentXMoves,
@@ -6,11 +7,15 @@ import {
 } from '../game/engine';
 import {
   AgentXGameState,
-  GAME_RULES,
   HunterUnit,
   RoleId,
   TransitRoute,
 } from '../game/types';
+import {
+  AgentXSightingSvgGroup,
+  AgentXSvgGroup,
+  SpyHunterSvgGroup,
+} from './GameIcons';
 
 interface TacticalMapProps {
   state: AgentXGameState;
@@ -18,27 +23,8 @@ interface TacticalMapProps {
   selectedHunterId: HunterUnit['id'] | null;
   showPossibleZones: boolean;
   highlightCityIds?: string[];
+  activeHint?: TacticalHint | null;
   onCityTap: (cityId: string) => void;
-}
-
-function getHexagonPoints(cx: number, cy: number, r: number): string {
-  const pts: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    const angle = (Math.PI / 3) * i - Math.PI / 6;
-    pts.push(
-      `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`
-    );
-  }
-  return pts.join(' ');
-}
-
-function getDiamondPoints(cx: number, cy: number, r: number): string {
-  return [
-    `${cx},${(cy - r).toFixed(1)}`,
-    `${(cx + r).toFixed(1)},${cy}`,
-    `${cx},${(cy + r).toFixed(1)}`,
-    `${(cx - r).toFixed(1)},${cy}`,
-  ].join(' ');
 }
 
 function getFlightCurvePath(
@@ -52,13 +38,13 @@ function getFlightCurvePath(
   const dx = bx - ax;
   const dy = by - ay;
   const dist = Math.hypot(dx, dy) || 1;
-  // Gentle upward/outward arc so long-range flights never collide visually with roads
-  const lift = Math.min(62, dist * 0.14);
+  // Gentle outward arc so long-range purple flights cleanly clear straight road/rail lines
+  const lift = Math.min(72, dist * 0.125);
   const nx = -dy / dist;
   const ny = dx / dist;
   const cx = mx + nx * lift;
   const cy = my + ny * lift;
-  return `M ${ax} ${ay} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${bx} ${by}`;
+  return `M ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`;
 }
 
 export const TacticalMap: React.FC<TacticalMapProps> = ({
@@ -67,10 +53,81 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   selectedHunterId,
   showPossibleZones,
   highlightCityIds = [],
+  activeHint = null,
   onCityTap,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [viewport, setViewport] = useState<{ width: number; height: number }>({
+    width: 1280,
+    height: 620,
+  });
+
+  // Measure actual container pixels so the map spans 100% of screen width AND height on every display ratio
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 80 && rect.height > 80) {
+        setViewport({
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        });
+      }
+    };
+
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const nodesList = useMemo(() => Object.values(state.nodes), [state.nodes]);
   const highlightSet = useMemo(() => new Set(highlightCityIds), [highlightCityIds]);
+
+  // Compute normalized city coordinate bounds & responsive projection into live container pixels
+  const { projectPoint, projectedNodes, iconScale } = useMemo(() => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const c of nodesList) {
+      if (c.x < minX) minX = c.x;
+      if (c.x > maxX) maxX = c.x;
+      if (c.y < minY) minY = c.y;
+      if (c.y > maxY) maxY = c.y;
+    }
+
+    const spanX = Math.max(1, maxX - minX);
+    const spanY = Math.max(1, maxY - minY);
+
+    const w = viewport.width;
+    const h = viewport.height;
+
+    const padLeft = Math.max(62, Math.min(92, w * 0.045));
+    const padRight = Math.max(62, Math.min(92, w * 0.045));
+    const padTop = Math.max(58, Math.min(82, h * 0.1));
+    const padBottom = Math.max(48, Math.min(68, h * 0.088));
+
+    const usableW = Math.max(160, w - padLeft - padRight);
+    const usableH = Math.max(140, h - padTop - padBottom);
+
+    const project = (rawX: number, rawY: number) => ({
+      x: padLeft + ((rawX - minX) / spanX) * usableW,
+      y: padTop + ((rawY - minY) / spanY) * usableH,
+    });
+
+    const mapped: Record<string, { x: number; y: number }> = {};
+    for (const c of nodesList) {
+      mapped[c.id] = project(c.x, c.y);
+    }
+
+    const scale = Math.max(0.86, Math.min(1.12, Math.min(w / 1150, h / 540)));
+
+    return { projectPoint: project, projectedNodes: mapped, iconScale: scale };
+  }, [nodesList, viewport.width, viewport.height]);
 
   const showAgentXRealPosition =
     viewerRole === 'agent_x' || state.status === 'finished';
@@ -126,89 +183,138 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         : state.agentXHistory.slice(-5);
     const segs: Array<{ x1: number; y1: number; x2: number; y2: number; idx: number }> = [];
     for (let i = 0; i < history.length - 1; i++) {
-      const from = state.nodes[history[i]];
-      const to = state.nodes[history[i + 1]];
+      const from = projectedNodes[history[i]];
+      const to = projectedNodes[history[i + 1]];
       if (from && to) {
         segs.push({ x1: from.x, y1: from.y, x2: to.x, y2: to.y, idx: i });
       }
     }
     return segs;
-  }, [showAgentXRealPosition, state.agentXHistory, state.nodes, state.status]);
+  }, [showAgentXRealPosition, state.agentXHistory, projectedNodes, state.status]);
+
+  // Render Agent X, Hunters, and Hint target AFTER empty cities so icons & badges always sit on top
+  const sortedNodes = useMemo(() => {
+    return [...nodesList].sort((a, b) => {
+      const aScore =
+        (activeHint?.toCityId === a.id ? 4 : 0) +
+        (showAgentXRealPosition && state.agentXCityId === a.id ? 3 : 0) +
+        (hunterByCity.has(a.id) ? 2 : 0) +
+        (state.lastRevealedCityId === a.id ? 1 : 0);
+      const bScore =
+        (activeHint?.toCityId === b.id ? 4 : 0) +
+        (showAgentXRealPosition && state.agentXCityId === b.id ? 3 : 0) +
+        (hunterByCity.has(b.id) ? 2 : 0) +
+        (state.lastRevealedCityId === b.id ? 1 : 0);
+      return aScore - bScore;
+    });
+  }, [
+    nodesList,
+    activeHint?.toCityId,
+    showAgentXRealPosition,
+    state.agentXCityId,
+    state.lastRevealedCityId,
+    hunterByCity,
+  ]);
+
+  const centerX = viewport.width / 2;
+  const centerY = viewport.height / 2;
+  const maxR = Math.min(viewport.width, viewport.height) * 0.44;
+
+  // Check if activeHint corresponds to a flight route so we match the curved geometry
+  const hintFromPt = activeHint?.fromCityId ? projectedNodes[activeHint.fromCityId] : null;
+  const hintToPt = activeHint?.toCityId ? projectedNodes[activeHint.toCityId] : null;
+  const hintRoute =
+    activeHint?.fromCityId && activeHint?.toCityId
+      ? state.routes.find(
+          (r) =>
+            (r.a === activeHint.fromCityId && r.b === activeHint.toCityId) ||
+            (r.b === activeHint.fromCityId && r.a === activeHint.toCityId)
+        )
+      : null;
 
   return (
     <div
-      className="relative w-full h-full flex items-center justify-center overflow-hidden select-none bg-[#070A0E]"
-      style={{ touchAction: 'none' }}
+      ref={containerRef}
+      className="relative w-full h-full overflow-hidden select-none bg-[#070A0E]"
+      style={{
+        touchAction: 'none',
+        backgroundImage:
+          'linear-gradient(to right, rgba(148,163,184,0.055) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.055) 1px, transparent 1px)',
+        backgroundSize: '48px 48px',
+      }}
     >
       <svg
-        viewBox={`0 0 ${GAME_RULES.MAP_WIDTH} ${GAME_RULES.MAP_HEIGHT}`}
-        className="w-full h-full max-w-full max-h-full"
-        preserveAspectRatio="xMidYMid meet"
+        width={viewport.width}
+        height={viewport.height}
+        viewBox={`0 0 ${viewport.width} ${viewport.height}`}
+        className="block w-full h-full"
         role="application"
         aria-label="Spy Network Agent X Tactical Transit Map"
       >
         <defs>
           <filter id="glow-cyan" x="-45%" y="-45%" width="190%" height="190%">
-            <feGaussianBlur stdDeviation="4" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          <filter id="glow-crimson" x="-45%" y="-45%" width="190%" height="190%">
-            <feGaussianBlur stdDeviation="4.5" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-          <filter id="glow-amber" x="-45%" y="-45%" width="190%" height="190%">
             <feGaussianBlur stdDeviation="3.5" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
-          <pattern id="agentx-grid" width="50" height="50" patternUnits="userSpaceOnUse">
-            <path
-              d="M 50 0 L 0 0 0 50"
-              fill="none"
-              stroke="rgba(148, 163, 184, 0.055)"
-              strokeWidth="1"
-            />
-          </pattern>
+          <filter id="glow-crimson" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="4.5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="glow-crimson-strong" x="-65%" y="-65%" width="230%" height="230%">
+            <feGaussianBlur stdDeviation="6.5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <filter id="glow-amber" x="-45%" y="-45%" width="190%" height="190%">
+            <feGaussianBlur stdDeviation="3.8" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <radialGradient id="agentx-aura" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.48" />
+            <stop offset="65%" stopColor="#BE123C" stopOpacity="0.14" />
+            <stop offset="100%" stopColor="#BE123C" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="agentx-core" cx="50%" cy="40%" r="60%">
+            <stop offset="0%" stopColor="#7F1D1D" />
+            <stop offset="100%" stopColor="#1F040C" />
+          </radialGradient>
+          <marker
+            id="hint-arrowhead"
+            markerWidth="10"
+            markerHeight="10"
+            refX="7"
+            refY="3.5"
+            orient="auto"
+          >
+            <polygon points="0 0, 8 3.5, 0 7" fill="#FDE047" />
+          </marker>
         </defs>
 
-        {/* War-room grid backdrop */}
-        <rect
-          x="0"
-          y="0"
-          width={GAME_RULES.MAP_WIDTH}
-          height={GAME_RULES.MAP_HEIGHT}
-          fill="#070A0E"
-        />
-        <rect
-          x="0"
-          y="0"
-          width={GAME_RULES.MAP_WIDTH}
-          height={GAME_RULES.MAP_HEIGHT}
-          fill="url(#agentx-grid)"
-          pointerEvents="none"
-        />
-
-        {/* Subtle war-room radar arcs */}
+        {/* Subtle war-room radar arcs centered on full live viewport */}
         <g pointerEvents="none" opacity="0.22" stroke="#1E293B" fill="none">
-          <circle cx="500" cy="310" r="140" strokeDasharray="3 8" />
-          <circle cx="500" cy="310" r="280" strokeDasharray="2 10" />
-          <line x1="500" y1="18" x2="500" y2="602" strokeDasharray="3 9" />
-          <line x1="18" y1="310" x2="982" y2="310" strokeDasharray="3 9" />
+          <circle cx={centerX} cy={centerY} r={maxR * 0.45} strokeDasharray="3 8" />
+          <circle cx={centerX} cy={centerY} r={maxR * 0.9} strokeDasharray="2 10" />
+          <circle cx={centerX} cy={centerY} r={maxR * 1.45} strokeDasharray="2 12" />
+          <line x1={centerX} y1="10" x2={centerX} y2={viewport.height - 10} strokeDasharray="3 9" />
+          <line x1="12" y1={centerY} x2={viewport.width - 12} y2={centerY} strokeDasharray="3 9" />
         </g>
 
-        {/* Transit Routes: Road, Rail, Flight */}
+        {/* Transit Routes: Green Road, Amber Rail, Purple Flight */}
         <g pointerEvents="none">
           {state.routes.map((route) => {
-            const a = state.nodes[route.a];
-            const b = state.nodes[route.b];
+            const a = projectedNodes[route.a];
+            const b = projectedNodes[route.b];
             if (!a || !b) return null;
 
             const isLegalFromActive =
@@ -218,31 +324,37 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
             const baseStroke =
               route.type === 'flight'
-                ? '#22D3EE'
+                ? isLegalFromActive
+                  ? '#C084FC'
+                  : '#A855F7'
                 : route.type === 'rail'
-                  ? '#F59E0B'
-                  : '#64748B';
+                  ? isLegalFromActive
+                    ? '#FBBF24'
+                    : '#F59E0B'
+                  : isLegalFromActive
+                    ? '#4ADE80'
+                    : '#22C55E';
 
             const dash =
               route.type === 'flight'
                 ? '10 6'
                 : route.type === 'rail'
-                  ? '6 5'
-                  : '2 5';
+                  ? '7 5'
+                  : '2.5 5';
 
             const opacity = isLegalFromActive
-              ? 0.96
+              ? 0.98
               : route.type === 'flight'
-                ? 0.34
+                ? 0.46
                 : route.type === 'rail'
-                  ? 0.42
-                  : 0.48;
+                  ? 0.44
+                  : 0.44;
 
             const strokeWidth = isLegalFromActive
-              ? 2.8
+              ? 3.2
               : route.type === 'road'
-                ? 1.4
-                : 1.65;
+                ? 1.75
+                : 1.9;
 
             if (route.type === 'flight') {
               return (
@@ -287,17 +399,52 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                 x2={seg.x2}
                 y2={seg.y2}
                 stroke="#F43F5E"
-                strokeWidth="2.4"
-                strokeDasharray="4 4"
-                opacity="0.55"
+                strokeWidth="3"
+                strokeDasharray="5 5"
+                opacity="0.65"
               />
             ))}
+          </g>
+        )}
+
+        {/* Tactical Hint Recommended Route Vector */}
+        {hintFromPt && hintToPt && (
+          <g pointerEvents="none" filter="url(#glow-amber)">
+            {hintRoute?.type === 'flight' ? (
+              <path
+                d={getFlightCurvePath(
+                  hintFromPt.x,
+                  hintFromPt.y,
+                  hintToPt.x,
+                  hintToPt.y
+                )}
+                fill="none"
+                stroke="#FDE047"
+                strokeWidth="4.2"
+                strokeDasharray="10 6"
+                className="animate-dash-flow"
+                markerEnd="url(#hint-arrowhead)"
+              />
+            ) : (
+              <line
+                x1={hintFromPt.x}
+                y1={hintFromPt.y}
+                x2={hintToPt.x}
+                y2={hintToPt.y}
+                stroke="#FDE047"
+                strokeWidth="4.2"
+                strokeDasharray="10 6"
+                className="animate-dash-flow"
+                markerEnd="url(#hint-arrowhead)"
+              />
+            )}
           </g>
         )}
 
         {/* Action Pulses */}
         <g pointerEvents="none">
           {state.pulses.map((p) => {
+            const pt = projectPoint(p.x, p.y);
             const stroke =
               p.color === 'crimson'
                 ? '#F43F5E'
@@ -305,22 +452,22 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   ? '#F59E0B'
                   : '#22D3EE';
             return (
-              <g key={p.id} transform={`translate(${p.x}, ${p.y})`}>
+              <g key={p.id} transform={`translate(${pt.x}, ${pt.y})`}>
                 <circle
-                  r="34"
+                  r={38 * iconScale}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth="2"
-                  strokeDasharray="5 4"
-                  opacity="0.85"
+                  strokeWidth="2.2"
+                  strokeDasharray="6 4"
+                  opacity="0.88"
                 />
-                {p.label && (
+                {p.label && p.type !== 'reveal' && (
                   <text
                     x="0"
-                    y="-38"
+                    y={-44 * iconScale}
                     textAnchor="middle"
                     fill={stroke}
-                    fontSize="10"
+                    fontSize="10.5"
                     fontFamily="IBM Plex Mono, monospace"
                     fontWeight="700"
                   >
@@ -334,16 +481,22 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
         {/* 18 Global City Nodes & Active Pieces */}
         <g>
-          {nodesList.map((city) => {
+          {sortedNodes.map((city) => {
+            const pt = projectedNodes[city.id];
+            if (!pt) return null;
+
             const hunterHere = hunterByCity.get(city.id) || null;
             const isAgentXHere =
               showAgentXRealPosition && state.agentXCityId === city.id;
             const isLastRevealed =
               state.lastRevealedCityId === city.id &&
               state.lastRevealedTurn !== null;
+            const isFreshReveal =
+              isLastRevealed && state.lastRevealedTurn === state.turn;
             const legalTransit = legalTargetMap.get(city.id) || null;
             const isPossibleZone = possibleCities.has(city.id);
             const isHighlighted = highlightSet.has(city.id);
+            const isHintTarget = activeHint?.toCityId === city.id;
             const isSelectedHunterHere =
               hunterHere !== null &&
               viewerRole === 'hunters' &&
@@ -352,221 +505,213 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
             const legalRingColor =
               legalTransit === 'flight'
-                ? '#22D3EE'
+                ? '#C084FC'
                 : legalTransit === 'rail'
-                  ? '#F59E0B'
-                  : '#E2E8F0';
+                  ? '#FBBF24'
+                  : '#4ADE80';
+
+            const labelY = isAgentXHere || hunterHere ? 36 : 29;
 
             return (
               <g
                 key={city.id}
-                transform={`translate(${city.x}, ${city.y})`}
+                transform={`translate(${pt.x}, ${pt.y})`}
                 className="cursor-pointer"
                 onClick={() => onCityTap(city.id)}
               >
-                {/* Generous >= 48x48px touch hitbox */}
-                <circle r="38" fill="transparent" />
+                <g transform={`scale(${iconScale})`}>
+                  {/* Generous >= 48x48px touch hitbox */}
+                  <circle r="40" fill="transparent" />
 
-                {/* Tutorial Highlight Ring */}
-                {isHighlighted && (
-                  <circle
-                    r="32"
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeWidth="2.5"
-                    strokeDasharray="6 4"
-                    filter="url(#glow-amber)"
-                  />
-                )}
+                  {/* Tactical Hint Recommended Target Ring & Badge */}
+                  {isHintTarget && (
+                    <g pointerEvents="none">
+                      <circle
+                        r="34"
+                        fill="rgba(250, 204, 21, 0.14)"
+                        stroke="#FDE047"
+                        strokeWidth="2.8"
+                        strokeDasharray="6 4"
+                        filter="url(#glow-amber)"
+                      />
+                      <g transform="translate(0, -40)">
+                        <rect
+                          x="-24"
+                          y="-9"
+                          width="48"
+                          height="16"
+                          rx="3"
+                          fill="#854D0E"
+                          stroke="#FDE047"
+                          strokeWidth="1.4"
+                        />
+                        <text
+                          x="0"
+                          y="2.5"
+                          textAnchor="middle"
+                          fill="#FEF9C3"
+                          fontSize="9.5"
+                          fontFamily="IBM Plex Mono, monospace"
+                          fontWeight="800"
+                          letterSpacing="0.06em"
+                        >
+                          HINT
+                        </text>
+                      </g>
+                    </g>
+                  )}
 
-                {/* Deduction Helper Ring ("Possible Zones" for Hunters) */}
-                {isPossibleZone && !isHighlighted && (
-                  <circle
-                    r="27"
-                    fill="rgba(245, 158, 11, 0.08)"
-                    stroke="#F59E0B"
-                    strokeWidth="1.6"
-                    strokeDasharray="3 4"
-                    opacity="0.85"
-                  />
-                )}
+                  {/* Tutorial Highlight Ring */}
+                  {isHighlighted && !isHintTarget && (
+                    <circle
+                      r="35"
+                      fill="none"
+                      stroke="#F59E0B"
+                      strokeWidth="2.6"
+                      strokeDasharray="6 4"
+                      filter="url(#glow-amber)"
+                    />
+                  )}
 
-                {/* Last Known Radar Sighting Beacon (for Hunters) */}
-                {isLastRevealed && !isAgentXHere && (
-                  <g pointerEvents="none">
+                  {/* Deduction Helper Ring ("Possible Zones" for Hunters) */}
+                  {isPossibleZone && !isHighlighted && !isHintTarget && (
+                    <circle
+                      r="31"
+                      fill="rgba(245, 158, 11, 0.09)"
+                      stroke="#F59E0B"
+                      strokeWidth="1.8"
+                      strokeDasharray="4 4"
+                      opacity="0.9"
+                    />
+                  )}
+
+                  {/* Legal Move Target Ring */}
+                  {legalTransit && (
                     <circle
                       r="25"
-                      fill="rgba(244, 63, 94, 0.1)"
-                      stroke="#F43F5E"
-                      strokeWidth="1.8"
-                      strokeDasharray="4 3"
-                    />
-                    <text
-                      x="0"
-                      y="-29"
-                      textAnchor="middle"
-                      fill="#FDA4AF"
-                      fontSize="8.5"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fontWeight="700"
-                    >
-                      SEEN T{state.lastRevealedTurn}
-                    </text>
-                  </g>
-                )}
-
-                {/* Legal Move Target Ring */}
-                {legalTransit && (
-                  <circle
-                    r="23"
-                    fill="rgba(34, 211, 238, 0.08)"
-                    stroke={legalRingColor}
-                    strokeWidth="2.2"
-                    strokeDasharray="4 3"
-                  />
-                )}
-
-                {/* Base City Node Circle */}
-                <circle
-                  r={city.isHub ? 14.5 : 11.5}
-                  fill="#0D131D"
-                  stroke={
-                    legalTransit
-                      ? legalRingColor
-                      : city.isHub
-                        ? '#94A3B8'
-                        : '#475569'
-                  }
-                  strokeWidth={city.isHub ? 2 : 1.5}
-                />
-                {city.isHub && !hunterHere && !isAgentXHere && (
-                  <circle r="4" fill="#22D3EE" opacity="0.6" />
-                )}
-
-                {/* Hunter Piece (Glowing Cyan Diamond with A / B / C) */}
-                {hunterHere && (
-                  <g filter="url(#glow-cyan)">
-                    {isSelectedHunterHere && (
-                      <circle
-                        r="24"
-                        fill="none"
-                        stroke="#F8FAFC"
-                        strokeWidth="2"
-                      />
-                    )}
-                    <polygon
-                      points={getDiamondPoints(0, 0, 19)}
-                      fill={hunterHere.movedThisTurn ? '#0A2530' : '#083344'}
-                      stroke={hunterHere.movedThisTurn ? '#38BDF8' : '#22D3EE'}
-                      strokeWidth={isSelectedHunterHere ? 2.6 : 2}
-                      opacity={hunterHere.movedThisTurn ? 0.72 : 1}
-                    />
-                    <text
-                      x="0"
-                      y="4.5"
-                      textAnchor="middle"
-                      fill="#ECFEFF"
-                      fontSize="13"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fontWeight="700"
-                      pointerEvents="none"
-                    >
-                      {hunterHere.code}
-                    </text>
-                  </g>
-                )}
-
-                {/* Agent X Piece (Glowing Crimson Hexagon with X — visible to Agent X or at Game Over) */}
-                {isAgentXHere && (
-                  <g
-                    transform={hunterHere ? 'translate(14, -14)' : undefined}
-                    filter="url(#glow-crimson)"
-                  >
-                    {viewerRole === 'agent_x' && state.activeTurn === 'agent_x' && (
-                      <circle
-                        r="24"
-                        fill="none"
-                        stroke="#F8FAFC"
-                        strokeWidth="2"
-                      />
-                    )}
-                    <polygon
-                      points={getHexagonPoints(0, 0, 19)}
-                      fill="#3F0A17"
-                      stroke="#F43F5E"
+                      fill="rgba(255, 255, 255, 0.04)"
+                      stroke={legalRingColor}
                       strokeWidth="2.4"
+                      strokeDasharray="5 3"
                     />
-                    <text
-                      x="0"
-                      y="4.5"
-                      textAnchor="middle"
-                      fill="#FFF1F2"
-                      fontSize="13"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fontWeight="700"
-                      pointerEvents="none"
-                    >
-                      X
-                    </text>
-                  </g>
-                )}
+                  )}
 
-                {/* City Name Label */}
-                <text
-                  x="0"
-                  y="31"
-                  textAnchor="middle"
-                  fill={
-                    hunterHere
-                      ? '#A5F3FC'
-                      : isAgentXHere
-                        ? '#FECDD3'
+                  {/* Base City Node Circle */}
+                  <circle
+                    r={city.isHub ? 15 : 12}
+                    fill="#0D131D"
+                    stroke={
+                      isHintTarget
+                        ? '#FDE047'
                         : legalTransit
-                          ? '#F8FAFC'
-                          : '#94A3B8'
-                  }
-                  fontSize="10"
-                  fontFamily="IBM Plex Mono, monospace"
-                  fontWeight={hunterHere || isAgentXHere || legalTransit ? '700' : '600'}
-                  letterSpacing="0.06em"
-                  pointerEvents="none"
-                >
-                  {city.name}
-                </text>
+                          ? legalRingColor
+                          : city.isHub
+                            ? '#A855F7'
+                            : '#475569'
+                    }
+                    strokeWidth={city.isHub ? 2.2 : 1.6}
+                  />
+                  {city.isHub && !hunterHere && !isAgentXHere && (
+                    <circle r="4.2" fill="#C084FC" opacity="0.72" />
+                  )}
+
+                  {/* Last Known Radar Sighting Beacon (for Hunters) */}
+                  {isLastRevealed && !isAgentXHere && state.lastRevealedTurn !== null && (
+                    <AgentXSightingSvgGroup
+                      turnNumber={state.lastRevealedTurn}
+                      isFreshReveal={isFreshReveal}
+                      hasHunterOnNode={hunterHere !== null}
+                    />
+                  )}
+
+                  {/* Hunter Piece: Classic Glowing Cyan Spy Icon with A / B / C Badge */}
+                  {hunterHere && (
+                    <SpyHunterSvgGroup
+                      code={hunterHere.code}
+                      isSelected={isSelectedHunterHere}
+                      movedThisTurn={hunterHere.movedThisTurn}
+                      scale={1.06}
+                    />
+                  )}
+
+                  {/* Dramatic Agent X Piece (Visible to Agent X or at Game Over) */}
+                  {isAgentXHere && (
+                    <g transform={hunterHere ? 'translate(24, -14)' : undefined}>
+                      <AgentXSvgGroup
+                        isActiveTurn={
+                          viewerRole === 'agent_x' &&
+                          state.activeTurn === 'agent_x' &&
+                          state.status === 'playing'
+                        }
+                        label={
+                          state.status === 'finished' &&
+                          state.outcome?.winner === 'hunters'
+                            ? 'CAPTURED'
+                            : 'AGENT X'
+                        }
+                      />
+                    </g>
+                  )}
+
+                  {/* City Name Label */}
+                  <text
+                    x="0"
+                    y={labelY}
+                    textAnchor="middle"
+                    fill={
+                      isHintTarget
+                        ? '#FEF08A'
+                        : isAgentXHere
+                          ? '#FFE4E6'
+                          : hunterHere
+                            ? '#A5F3FC'
+                            : legalTransit
+                              ? '#F8FAFC'
+                              : '#94A3B8'
+                    }
+                    fontSize="11"
+                    fontFamily="IBM Plex Mono, monospace"
+                    fontWeight={
+                      isHintTarget || hunterHere || isAgentXHere || legalTransit
+                        ? '700'
+                        : '600'
+                    }
+                    letterSpacing="0.06em"
+                    pointerEvents="none"
+                  >
+                    {city.name}
+                  </text>
+                </g>
               </g>
             );
           })}
         </g>
-
-        {/* Compact Map Transit Key (Bottom-Left of SVG) */}
-        <g transform="translate(18, 578)" pointerEvents="none">
-          <rect
-            x="0"
-            y="0"
-            width="282"
-            height="28"
-            rx="3"
-            fill="rgba(11, 16, 23, 0.9)"
-            stroke="rgba(51, 65, 85, 0.8)"
-            strokeWidth="1"
-          />
-          {/* Road */}
-          <line x1="12" y1="14" x2="34" y2="14" stroke="#94A3B8" strokeWidth="2" strokeDasharray="2 4" />
-          <text x="40" y="17.5" fill="#CBD5E1" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
-            ROAD
-          </text>
-          {/* Rail */}
-          <line x1="94" y1="14" x2="118" y2="14" stroke="#F59E0B" strokeWidth="2.2" strokeDasharray="6 4" />
-          <text x="124" y="17.5" fill="#FDE68A" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
-            RAIL
-          </text>
-          {/* Flight */}
-          <line x1="176" y1="14" x2="202" y2="14" stroke="#22D3EE" strokeWidth="2.2" strokeDasharray="9 4" />
-          <text x="208" y="17.5" fill="#A5F3FC" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
-            FLIGHT
-          </text>
-        </g>
       </svg>
+
+      {/* Sleek Floating Transit Key tucked into bottom-left corner of full-bleed viewport */}
+      <div
+        className="pointer-events-none absolute bottom-2 left-2.5 z-10 flex items-center gap-3 px-2.5 py-1 rounded bg-[#0A0E14]/90 border border-slate-800/90 font-mono text-[10px] tracking-wider"
+        aria-hidden="true"
+      >
+        <span className="flex items-center gap-1.5 text-emerald-300">
+          <svg width="20" height="8" viewBox="0 0 20 8">
+            <line x1="0" y1="4" x2="20" y2="4" stroke="#4ADE80" strokeWidth="2.2" strokeDasharray="2.5 4" />
+          </svg>
+          ROAD
+        </span>
+        <span className="flex items-center gap-1.5 text-amber-200">
+          <svg width="20" height="8" viewBox="0 0 20 8">
+            <line x1="0" y1="4" x2="20" y2="4" stroke="#FBBF24" strokeWidth="2.2" strokeDasharray="6 4" />
+          </svg>
+          RAIL
+        </span>
+        <span className="flex items-center gap-1.5 text-purple-300">
+          <svg width="20" height="8" viewBox="0 0 20 8">
+            <line x1="0" y1="4" x2="20" y2="4" stroke="#C084FC" strokeWidth="2.2" strokeDasharray="8 4" />
+          </svg>
+          FLIGHT
+        </span>
+      </div>
     </div>
   );
 };

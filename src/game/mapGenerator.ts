@@ -26,26 +26,26 @@ interface CityBlueprint {
   isHub: boolean;
 }
 
-// 18 iconic Cold War European & Mediterranean cities cleanly spaced across a 1000x620 landscape map
+// 18 iconic Cold War European & Mediterranean cities generously spaced across a full-screen 1280x620 widescreen map
 const CITY_BLUEPRINTS: CityBlueprint[] = [
-  { id: 'LON', name: 'LONDON', x: 96, y: 175, isHub: true },
-  { id: 'LIS', name: 'LISBON', x: 76, y: 455, isHub: false },
-  { id: 'PAR', name: 'PARIS', x: 222, y: 268, isHub: true },
-  { id: 'MAD', name: 'MADRID', x: 208, y: 478, isHub: false },
-  { id: 'TAN', name: 'TANGIER', x: 186, y: 562, isHub: false },
-  { id: 'AMS', name: 'AMSTERDAM', x: 318, y: 132, isHub: false },
-  { id: 'ZUR', name: 'ZURICH', x: 356, y: 318, isHub: false },
-  { id: 'GEN', name: 'GENEVA', x: 342, y: 432, isHub: false },
-  { id: 'BER', name: 'BERLIN', x: 478, y: 152, isHub: true },
-  { id: 'PRG', name: 'PRAGUE', x: 520, y: 274, isHub: false },
-  { id: 'VIE', name: 'VIENNA', x: 548, y: 386, isHub: true },
-  { id: 'ROM', name: 'ROME', x: 492, y: 518, isHub: true },
-  { id: 'STO', name: 'STOCKHOLM', x: 642, y: 84, isHub: false },
-  { id: 'WAR', name: 'WARSAW', x: 678, y: 202, isHub: false },
-  { id: 'ATH', name: 'ATHENS', x: 688, y: 528, isHub: false },
-  { id: 'HEL', name: 'HELSINKI', x: 822, y: 102, isHub: false },
-  { id: 'MOS', name: 'MOSCOW', x: 912, y: 224, isHub: true },
-  { id: 'IST', name: 'ISTANBUL', x: 846, y: 446, isHub: true },
+  { id: 'LON', name: 'LONDON', x: 112, y: 158, isHub: true },
+  { id: 'LIS', name: 'LISBON', x: 82, y: 446, isHub: false },
+  { id: 'PAR', name: 'PARIS', x: 274, y: 266, isHub: true },
+  { id: 'MAD', name: 'MADRID', x: 254, y: 472, isHub: false },
+  { id: 'TAN', name: 'TANGIER', x: 210, y: 560, isHub: false },
+  { id: 'AMS', name: 'AMSTERDAM', x: 404, y: 116, isHub: false },
+  { id: 'ZUR', name: 'ZURICH', x: 454, y: 314, isHub: false },
+  { id: 'GEN', name: 'GENEVA', x: 432, y: 436, isHub: false },
+  { id: 'BER', name: 'BERLIN', x: 616, y: 136, isHub: true },
+  { id: 'PRG', name: 'PRAGUE', x: 676, y: 268, isHub: false },
+  { id: 'VIE', name: 'VIENNA', x: 716, y: 388, isHub: true },
+  { id: 'ROM', name: 'ROME', x: 632, y: 526, isHub: true },
+  { id: 'STO', name: 'STOCKHOLM', x: 828, y: 74, isHub: false },
+  { id: 'WAR', name: 'WARSAW', x: 882, y: 192, isHub: false },
+  { id: 'ATH', name: 'ATHENS', x: 896, y: 534, isHub: false },
+  { id: 'HEL', name: 'HELSINKI', x: 1068, y: 88, isHub: false },
+  { id: 'MOS', name: 'MOSCOW', x: 1192, y: 214, isHub: true },
+  { id: 'IST', name: 'ISTANBUL', x: 1118, y: 454, isHub: true },
 ];
 
 // Clean multi-layered transit network:

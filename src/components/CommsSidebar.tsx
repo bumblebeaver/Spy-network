@@ -62,7 +62,7 @@ export const CommsSidebar: React.FC<CommsSidebarProps> = ({
             <button
               type="button"
               onClick={onCloseMobile}
-              className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded border border-slate-700/80 text-slate-300 hover:bg-slate-800"
+              className="2xl:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded border border-slate-700/80 text-slate-300 hover:bg-slate-800"
               aria-label="Close Sidebar"
             >
               <X className="w-4 h-4" />
@@ -132,12 +132,12 @@ export const CommsSidebar: React.FC<CommsSidebarProps> = ({
             state.travelLog.map((entry, idx) => {
               const transitColour =
                 entry.transit === 'flight'
-                  ? 'text-cyan-300'
+                  ? 'text-purple-300'
                   : entry.transit === 'rail'
                     ? 'text-amber-300'
                     : entry.transit === 'blackout'
                       ? 'text-rose-300'
-                      : 'text-slate-300';
+                      : 'text-emerald-300';
 
               const transitText =
                 entry.transit === 'blackout'

@@ -25,7 +25,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     totalSteps: 6,
     title: 'Welcome to the Agent X Manhunt',
     instruction:
-      'This is a turn-based game of deduction—no timers rushing you and zero currency to manage. You control 3 Cyan Hunters (A, B, C) trying to land on the hidden rogue spy Agent X within 20 turns. Agent X reveals their exact city on Turns 3, 7, 11, 15, and 19 (and for training, Agent X has just been spotted in PRAGUE!).',
+      'This is a turn-based game of deduction. You control 3 Spy Hunters (A, B, C in blue) trying to land on the hidden rogue spy Agent X within 20 turns. Agent X reveals their exact city on Turns 3, 7, 11, 15, and 19 (and for training, Agent X has just been spotted in PRAGUE!).',
     highlightCityIds: ['PRG'],
     actionRequired: false,
   },
@@ -35,7 +35,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     totalSteps: 6,
     title: 'Road, Rail & Flight Routes',
     instruction:
-      'Cities are linked by 3 transit lines: dotted grey ROAD (short hops), dashed amber RAIL (medium jumps), and curved cyan FLIGHT (long-range air routes). Hunters can travel freely along any connected line. Every time Agent X moves, the Travel Log reveals WHICH transport type they used—helping you deduce where they went!',
+      'Cities are linked by 3 transit lines: dotted green ROAD (short hops), dashed amber RAIL (medium jumps), and curved purple FLIGHT (long-range air routes). Hunters can travel freely along any connected line. Every time Agent X moves, the Travel Log reveals WHICH transport type they used—helping you deduce where they went!',
     highlightCityIds: ['LON', 'ROM', 'WAR'],
     actionRequired: false,
   },

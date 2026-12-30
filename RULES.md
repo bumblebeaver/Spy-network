@@ -29,19 +29,18 @@ Cities (London, Paris, Berlin, Prague, Vienna, Rome, Moscow, Istanbul, and more)
 
 | Line Style | Transit Type | Role on the Map |
 | :--- | :--- | :--- |
-| **Dotted Grey** | **Local Road** | Short hops connecting neighbouring cities. |
+| **Dotted Green** | **Local Road** | Short hops connecting neighbouring cities. |
 | **Dashed Amber** | **Express Rail** | Medium cross-region express corridors. |
-| **Curved Cyan** | **Covert Flight** | Long-range air links between major hubs (marked with a cyan centre dot). |
+| **Curved Purple** | **Covert Flight** | Long-range air links between major hubs (marked with a purple centre dot). |
 
 ### B. The Pieces
-- **The Hunters (`A`, `B`, `C` — Cyan Diamonds):** Always visible on the map. Two Hunters may never occupy the exact same city, forcing you to spread out into a net.
-- **Agent X (`X` — Crimson Hexagon):** Completely hidden from the Hunters on most turns! Agent X's own screen always shows their position and recent crimson trail.
+- **The Hunters (`A`, `B`, `C` — Classic Cyan Spy Icons):** Always visible on the map with their corner agent badge (`A`, `B`, or `C`). Two Hunters may never occupy the exact same city, forcing you to spread out into a net.
+- **Agent X (Pulsing Crimson `X` Target Emblem):** Completely hidden from the Hunters on most turns! Agent X's own screen displays a dramatic pulsing crimson `X` beacon and recent trail, while Hunters see a flashing **`X · SEEN T#`** radar lock whenever Agent X surfaces on a Reveal Turn.
 
-### C. Top Sighting & Trail Strip (Always Visible)
-Everything you need to deduce Agent X's whereabouts stays visible directly above the map—nothing is hidden inside a sidebar:
-- **Whose Turn It Is** (and how many Hunters still need orders).
-- **Last Sighting & Trail:** Shows the last city where Agent X appeared on radar plus every transit type used since (for example: `VIENNA (T3) → FLIGHT → ROAD`).
-- **Possible Zones Button (Hunters Only):** An optional deduction helper that highlights every city Agent X could mathematically reach from the public Travel Log with dashed amber rings.
+### C. Condensed Top Bar & Tactical Hint Button
+To keep the map as large as possible, all essential information fits cleanly into a single top bar and a single bottom bar:
+- **Top Bar:** Shows the turn counter, next Radar Reveal turn, active turn status, Agent X's **Last Sighting & Trail** (for example: `VIENNA (T3) → FLIGHT → ROAD`), and the **Possible Zones** deduction toggle.
+- **Hint Button (Bottom Bar):** Tap **Hint** on your turn to see a recommended tactical move highlighted on the map with a plain-English explanation—plus a one-tap **Play Move** button to carry it out immediately.
 
 ---
 

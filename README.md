@@ -22,12 +22,13 @@ A minimalist, turn-based Cold War hidden-movement strategy game inspired by *Sco
 > For full rules in plain British English, read [`RULES.md`](./RULES.md) or tap **Help** inside the game.
 
 1. **Two Asymmetric Sides:**
-   - **The Hunters (3 Cyan Diamonds: A, B, C)** move all 3 Agents each turn to land on Agent X—or block every exit.
-   - **Agent X (Hidden Crimson Hexagon)** moves secretly 1 city per turn and wins by evading capture through **Turn 20**.
-2. **Unlimited Transit (No Currency):** Cities are joined by **Road** (dotted grey), **Rail** (dashed amber), and **Flight** (curved cyan). Tap any glowing destination city to move—zero tickets or currency to buy.
-3. **Clues & Radar Reveals:** After every move Agent X makes, the **Trail** bar above the map reveals *which transit type* they took. On **Turns 3, 7, 11, 15, and 19**, Agent X's exact city flashes on radar (`SEEN T#`)!
-4. **Deduction & Tactical Tools:**
-   - **Possible Zones (Hunters):** Optional 1-tap overlay above the map highlighting every city Agent X could mathematically occupy based on the Travel Log.
+   - **The Hunters (3 Classic Cyan Spy Agents: A, B, C)** move all 3 Agents each turn to land on Agent X—or block every exit.
+   - **Agent X (Hidden Pulsing Crimson X Emblem)** moves secretly 1 city per turn and wins by evading capture through **Turn 20**.
+2. **Unlimited Transit (No Currency):** Cities are joined by **Road** (dotted green), **Rail** (dashed amber), and **Flight** (curved purple). Tap any glowing destination city to move—zero tickets or currency to buy.
+3. **Clues & Radar Reveals:** After every move Agent X makes, the top bar reveals *which transit type* they took. On **Turns 3, 7, 11, 15, and 19**, Agent X's exact city flashes on radar (`X · SEEN T#`)!
+4. **Deduction, Hints & Tactical Tools:**
+   - **Tactical Hint:** Tap **Hint** on the bottom bar for a recommended move highlighted on the board with a plain-English reason and a one-tap **Play Move** button.
+   - **Possible Zones (Hunters):** Optional 1-tap overlay highlighting every city Agent X could mathematically occupy based on the Travel Log.
    - **Radar Scan (Hunters · 2 uses):** Free proximity check revealing whether Agent X is 1 hop from Alpha, Bravo, or Charlie.
    - **Blackout (Agent X · 3 uses):** Masks your transit mode as `????` in the Travel Log.
    - **Double Move (Agent X · 2 uses):** Take two moves in one turn to break through a tightening net.
@@ -38,9 +39,9 @@ A minimalist, turn-based Cold War hidden-movement strategy game inspired by *Sco
 
 ### Core Philosophy
 - **Pure Deduction Over Resource Management:** Removing currency, timers, and build queues puts 100% of attention on spatial deduction, bluffing, and reading the transit map—ideal for relaxed, thoughtful play on a tablet.
-- **Zero Information Hidden in Sidebars:** The active turn banner, Agent X's last sighting, the post-sighting transit trail, Possible Zones toggle, Hunter selector buttons, and tactical tools all sit directly around the map so the game plays effortlessly even with the sidebar collapsed.
-- **Symmetric Clarity, Asymmetric Tension:** Every pair of cities shares at most one transit line, meaning every move is a crisp single tap with no confirmation dialogs, while distinct line styles (dotted grey Road, dashed amber Rail, curved cyan Flight) keep all three networks readable simultaneously.
-- **Cold War War-Room Craft:** Deep charcoal canvas (`#070A0E`), glowing cyan and crimson vector pieces, `>= 48×48px` tablet touch targets, and procedurally synthesised Cold War audio cues.
+- **Full-Screen 2-Bar War Room:** All essential controls (turn counter, trail, Possible Zones, agents, Hint, and tactical tools) are condensed into a single top bar and a single bottom bar while the SVG board dynamically projects across 100% of screen width and height.
+- **Symmetric Clarity, Asymmetric Tension:** Every pair of cities shares at most one transit line, meaning every move is a crisp single tap with no confirmation dialogs, while distinct line styles (dotted green Road, dashed amber Rail, curved purple Flight) keep all three networks readable simultaneously.
+- **Cold War War-Room Craft:** Deep charcoal canvas (`#070A0E`), glowing cyan Spy icons and pulsing crimson Agent X marker, `>= 44×44px` tablet touch targets, and procedurally synthesised Cold War audio cues.
 
 ---
 

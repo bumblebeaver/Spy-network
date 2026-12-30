@@ -10,18 +10,23 @@ import {
   EyeOff,
   FastForward,
   GraduationCap,
+  Lightbulb,
   LogOut,
   MessageSquare,
+  Play,
   Radar,
   RefreshCw,
   Volume2,
   VolumeX,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { CommsSidebar } from './CommsSidebar';
+import { AgentXIcon, SpyIcon } from './GameIcons';
 import { TacticalMap } from './TacticalMap';
 import { VictoryOverlay } from './VictoryOverlay';
+import { TacticalHint } from '../game/ai';
 import {
   computePossibleAgentXCities,
   getNextRevealTurn,
@@ -46,6 +51,7 @@ interface WarRoomProps {
   blackoutArmed: boolean;
   doubleMoveArmed: boolean;
   showPossibleZones: boolean;
+  activeHint: TacticalHint | null;
   sidebarOpen: boolean;
   unreadChatCount: number;
   messages: ChatMessage[];
@@ -62,6 +68,9 @@ interface WarRoomProps {
   onToggleBlackout: () => void;
   onToggleDoubleMove: () => void;
   onTogglePossibleZones: () => void;
+  onRequestHint: () => void;
+  onApplyHint: () => void;
+  onDismissHint: () => void;
   onToggleSidebar: () => void;
   onSendChat: (text: string) => void;
   onToggleMute: () => void;
@@ -86,6 +95,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
   blackoutArmed,
   doubleMoveArmed,
   showPossibleZones,
+  activeHint,
   sidebarOpen,
   unreadChatCount,
   messages,
@@ -102,6 +112,9 @@ export const WarRoom: React.FC<WarRoomProps> = ({
   onToggleBlackout,
   onToggleDoubleMove,
   onTogglePossibleZones,
+  onRequestHint,
+  onApplyHint,
+  onDismissHint,
   onToggleSidebar,
   onSendChat,
   onToggleMute,
@@ -125,10 +138,10 @@ export const WarRoom: React.FC<WarRoomProps> = ({
     [viewerRole, state]
   );
 
-  // Recent travel trail since Agent X's last sighting (displayed directly above the map!)
+  // Recent travel trail since Agent X's last sighting
   const trailSinceReveal = useMemo(() => {
     if (!state.lastRevealedCityId) {
-      return state.travelLog.slice(-4);
+      return state.travelLog.slice(-3);
     }
     let idx = -1;
     for (let i = state.travelLog.length - 1; i >= 0; i--) {
@@ -161,39 +174,76 @@ export const WarRoom: React.FC<WarRoomProps> = ({
 
   return (
     <div className="h-dvh w-screen overflow-hidden bg-[#070A0E] text-slate-100 flex">
-      {/* Main Tactical Arena */}
+      {/* Main Tactical Arena — ONLY 2 Condensed Rows (Top Bar + Bottom Command Bar) for Maximum Map Height! */}
       <div className="flex-1 min-w-0 h-full flex flex-col relative">
-        {/* Top Slim Header */}
-        <header className="h-14 px-3 md:px-5 border-b border-slate-800/90 bg-[#0A0E14] flex items-center justify-between gap-3 shrink-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* ROW 1: Unified Compact Title, Status, Trail & Utility Header */}
+        <header className="min-h-[48px] px-2.5 md:px-4 py-1 border-b border-slate-800/90 bg-[#0A0E14] flex items-center justify-between gap-2 shrink-0 z-20">
+          {/* Left: Brand, Turn, Active Status & Compact Trail */}
+          <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
             <span
-              className="text-xl font-bold tracking-wider text-slate-100 whitespace-nowrap shrink-0"
+              className="text-lg font-bold tracking-wider text-slate-100 whitespace-nowrap shrink-0"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               SPY NETWORK
             </span>
-            <span className="text-slate-700 hidden sm:inline" aria-hidden="true">
-              /
-            </span>
-            <span
-              className={`font-mono text-xs font-semibold whitespace-nowrap truncate ${
-                viewerRole === 'hunters' ? 'text-cyan-300' : 'text-rose-400'
-              }`}
-            >
-              {viewerRole === 'hunters' ? 'HUNTERS' : 'AGENT X'} ·{' '}
-              {state.codenames[viewerRole]}
-            </span>
 
-            <span className="hidden md:inline text-slate-700" aria-hidden="true">
+            <span className="text-slate-700 shrink-0" aria-hidden="true">
               ·
             </span>
-            <span className="hidden md:inline font-mono text-xs text-slate-200 tabular-nums whitespace-nowrap">
-              Turn {state.turn}/{state.maxTurns}
-              {nextReveal ? ` · Reveal T${nextReveal}` : ''}
+
+            <span className="font-mono text-xs text-slate-300 tabular-nums whitespace-nowrap shrink-0">
+              T{state.turn}/{state.maxTurns}
+              {nextReveal ? ` (Rev T${nextReveal})` : ''}
             </span>
 
+            <span className="hidden sm:inline text-slate-700 shrink-0" aria-hidden="true">
+              ·
+            </span>
+
+            <span
+              className={`font-mono text-xs font-bold whitespace-nowrap shrink-0 ${
+                isMyTurn
+                  ? viewerRole === 'hunters'
+                    ? 'text-cyan-300'
+                    : 'text-rose-400'
+                  : 'text-slate-400'
+              }`}
+            >
+              {state.status === 'finished'
+                ? 'COMPLETE'
+                : isMyTurn
+                  ? viewerRole === 'hunters'
+                    ? `YOUR TURN (${remainingHuntersCount} left)`
+                    : state.agentXDoubleMoveActive
+                      ? 'DOUBLE MOVE STEP 2'
+                      : 'YOUR TURN'
+                  : state.activeTurn === 'agent_x'
+                    ? 'AGENT X MOVING...'
+                    : 'HUNTERS MOVING...'}
+            </span>
+
+            {/* Inline Agent X Trail */}
+            <div className="hidden md:flex items-center gap-1.5 pl-2.5 border-l border-slate-800 font-mono text-xs min-w-0 truncate">
+              <span className="text-slate-500 shrink-0">Trail:</span>
+              {state.lastRevealedCityId ? (
+                <span className="text-rose-300 font-semibold whitespace-nowrap">
+                  {state.nodes[state.lastRevealedCityId]?.name} (T
+                  {state.lastRevealedTurn})
+                </span>
+              ) : (
+                <span className="text-slate-400 whitespace-nowrap">
+                  Unseen until T3
+                </span>
+              )}
+              {trailSinceReveal.length > 0 && (
+                <span className="text-amber-300 truncate">
+                  → {trailSinceReveal.map((e) => formatTransitWord(e.transit)).join(' → ')}
+                </span>
+              )}
+            </div>
+
             {isMultiplayer && (
-              <div className="hidden lg:flex items-center gap-1.5 pl-2 border-l border-slate-800 font-mono text-xs whitespace-nowrap shrink-0">
+              <div className="hidden xl:flex items-center gap-1 pl-2 border-l border-slate-800 font-mono text-xs whitespace-nowrap shrink-0">
                 {isDisconnected ? (
                   <span className="flex items-center gap-1 text-rose-400">
                     <WifiOff className="w-3.5 h-3.5" />
@@ -202,33 +252,54 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                 ) : isReconnecting ? (
                   <span className="flex items-center gap-1 text-amber-300">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    Reconnecting
+                    Sync
                   </span>
                 ) : (
                   <span className="flex items-center gap-1 text-emerald-400">
                     <Wifi className="w-3.5 h-3.5" />
-                    Room {roomCode}
+                    {roomCode}
                   </span>
                 )}
               </div>
             )}
           </div>
 
-          {/* Right Utility Controls */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: Compact Utility & Deduction Controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {viewerRole === 'hunters' && state.lastRevealedCityId && (
+              <button
+                type="button"
+                onClick={onTogglePossibleZones}
+                className={`min-h-[40px] px-2.5 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  tutorialStep?.highlightControl === 'zones' &&
+                  !tutorialStepCompleted
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                    : showPossibleZones
+                      ? 'border-amber-400/70 bg-amber-500/15 text-amber-200'
+                      : 'border-slate-700 bg-[#0E141E] hover:bg-slate-800 text-slate-300'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden lg:inline">Possible Zones</span>
+                <span className="lg:hidden">Zones</span>
+                <span className="tabular-nums">({possibleCount})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenHelp}
-              className="min-h-[44px] px-3.5 rounded border border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-xs font-mono font-semibold text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="min-h-[40px] px-2.5 rounded border border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-xs font-mono font-semibold text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              aria-label="Help Manual"
             >
-              <BookOpen className="w-4 h-4 text-cyan-400" />
+              <BookOpen className="w-4 h-4 text-cyan-400 shrink-0" />
               <span className="hidden sm:inline">Help</span>
             </button>
 
             <button
               type="button"
               onClick={onToggleMute}
-              className="min-w-[44px] min-h-[44px] rounded border border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-slate-200 flex items-center justify-center transition-colors"
+              className="min-w-[40px] min-h-[40px] rounded border border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-slate-200 flex items-center justify-center transition-colors"
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             >
               {muted ? (
@@ -241,15 +312,15 @@ export const WarRoom: React.FC<WarRoomProps> = ({
             <button
               type="button"
               onClick={onToggleSidebar}
-              className={`relative min-h-[44px] px-3.5 rounded border text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+              className={`relative min-h-[40px] px-2.5 rounded border text-xs font-mono font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                 sidebarOpen
                   ? 'border-cyan-500/50 bg-cyan-500/12 text-cyan-200'
                   : 'border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-slate-200'
               }`}
               aria-label="Toggle Travel Log and Chat Sidebar"
             >
-              <MessageSquare className="w-4 h-4" />
-              <span className="hidden sm:inline">Log & Chat</span>
+              <MessageSquare className="w-4 h-4 shrink-0" />
+              <span className="hidden lg:inline">Log & Chat</span>
               {!sidebarOpen && unreadChatCount > 0 && (
                 <span className="ml-0.5 px-1.5 py-0.5 rounded bg-rose-500 text-[10px] font-bold text-white tabular-nums leading-none">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
@@ -260,7 +331,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
             <button
               type="button"
               onClick={onExitToLobby}
-              className="min-w-[44px] min-h-[44px] rounded border border-slate-700/80 bg-[#0E141E] hover:bg-rose-950/60 hover:border-rose-500/40 text-slate-300 hover:text-rose-200 flex items-center justify-center transition-colors"
+              className="min-w-[40px] min-h-[40px] rounded border border-slate-700/80 bg-[#0E141E] hover:bg-rose-950/60 hover:border-rose-500/40 text-slate-300 hover:text-rose-200 flex items-center justify-center transition-colors"
               aria-label="Exit to Lobby"
               title="Exit to Lobby"
             >
@@ -269,9 +340,9 @@ export const WarRoom: React.FC<WarRoomProps> = ({
           </div>
         </header>
 
-        {/* Connection Lost Banner */}
+        {/* Connection Lost Banner (only appears if WebRTC drops) */}
         {(isDisconnected || isReconnecting) && (
-          <div className="px-4 py-2 bg-rose-950/90 border-b border-rose-500/50 flex items-center justify-between gap-3 shrink-0 z-20">
+          <div className="px-4 py-1.5 bg-rose-950/90 border-b border-rose-500/50 flex items-center justify-between gap-3 shrink-0 z-20">
             <div className="flex items-center gap-2 font-mono text-xs text-rose-100">
               <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
               <span>
@@ -284,98 +355,30 @@ export const WarRoom: React.FC<WarRoomProps> = ({
               type="button"
               onClick={onReconnect}
               disabled={isReconnecting}
-              className="min-h-[40px] px-4 rounded bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-slate-950 font-mono text-xs font-bold whitespace-nowrap shrink-0"
+              className="min-h-[38px] px-4 rounded bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-slate-950 font-mono text-xs font-bold whitespace-nowrap shrink-0"
             >
               Reconnect
             </button>
           </div>
         )}
 
-        {/* Always-Visible Turn & Sighting Strip (Nothing Hidden in Sidebar!) */}
-        <div className="px-3 md:px-5 py-2 border-b border-slate-800/80 bg-[#080C12] flex flex-wrap items-center justify-between gap-2.5 shrink-0 z-10">
-          {/* Active Turn Indicator */}
-          <div className="flex items-center gap-2.5 font-mono text-xs min-w-0">
-            <span
-              className={`font-bold whitespace-nowrap ${
-                isMyTurn
-                  ? viewerRole === 'hunters'
-                    ? 'text-cyan-300'
-                    : 'text-rose-400'
-                  : 'text-slate-400'
-              }`}
-            >
-              {state.status === 'finished'
-                ? 'OPERATION COMPLETE'
-                : isMyTurn
-                  ? viewerRole === 'hunters'
-                    ? `YOUR TURN · MOVE ${remainingHuntersCount} AGENT${remainingHuntersCount > 1 ? 'S' : ''}`
-                    : state.agentXDoubleMoveActive
-                      ? 'YOUR TURN · DOUBLE MOVE STEP 2'
-                      : 'YOUR TURN · MOVE AGENT X'
-                  : state.activeTurn === 'agent_x'
-                    ? 'AGENT X IS MOVING...'
-                    : 'HUNTERS ARE CLOSING IN...'}
-            </span>
-          </div>
-
-          {/* Agent X Last Sighting & Trail Clues */}
-          <div className="flex items-center gap-3 flex-wrap font-mono text-xs">
-            <div className="flex items-center gap-1.5 text-slate-300">
-              <span className="text-slate-500">Trail:</span>
-              {state.lastRevealedCityId ? (
-                <span className="text-rose-300 font-semibold">
-                  {state.nodes[state.lastRevealedCityId]?.name} (T
-                  {state.lastRevealedTurn})
-                </span>
-              ) : (
-                <span className="text-slate-400">
-                  Unseen until Turn 3
-                </span>
-              )}
-              {trailSinceReveal.length > 0 && (
-                <span className="text-amber-300">
-                  → {trailSinceReveal.map((e) => formatTransitWord(e.transit)).join(' → ')}
-                </span>
-              )}
-            </div>
-
-            {viewerRole === 'hunters' && state.lastRevealedCityId && (
-              <button
-                type="button"
-                onClick={onTogglePossibleZones}
-                className={`min-h-[36px] px-2.5 rounded border font-mono text-[11px] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                  tutorialStep?.highlightControl === 'zones' &&
-                  !tutorialStepCompleted
-                    ? 'border-amber-400 bg-amber-500/20 text-amber-100'
-                    : showPossibleZones
-                      ? 'border-amber-400/70 bg-amber-500/15 text-amber-200'
-                      : 'border-slate-700 bg-[#0E141E] hover:bg-slate-800 text-slate-300'
-                }`}
-              >
-                <Compass className="w-3.5 h-3.5" />
-                Possible Zones ({possibleCount})
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Self-Paced Interactive Tutorial Banner */}
+        {/* Compact Self-Paced Interactive Tutorial Banner (only in Tutorial mode) */}
         {tutorialStep && (
           <div
-            className={`px-4 py-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 z-20 transition-colors ${
+            className={`px-3 md:px-4 py-2 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0 z-20 transition-colors ${
               tutorialStepCompleted
                 ? 'bg-[#0C1915] border-emerald-500/50'
                 : 'bg-[#101622] border-amber-500/45'
             }`}
           >
-            <div className="flex items-start gap-3 min-w-0">
+            <div className="flex items-start gap-2.5 min-w-0">
               {tutorialStepCompleted ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               ) : (
-                <GraduationCap className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <GraduationCap className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               )}
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
                   <span
                     className={`font-bold ${
                       tutorialStepCompleted
@@ -383,14 +386,14 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                         : 'text-amber-300'
                     }`}
                   >
-                    Step {tutorialStep.stepNumber} of {tutorialStep.totalSteps}
+                    Step {tutorialStep.stepNumber}/{tutorialStep.totalSteps}
                   </span>
                   <span className="text-slate-600">·</span>
                   <span className="text-slate-100 font-semibold">
                     {tutorialStep.title}
                   </span>
                 </div>
-                <p className="text-xs sm:text-sm text-slate-200 leading-snug">
+                <p className="text-xs text-slate-200 leading-snug mt-0.5">
                   {tutorialStepCompleted && tutorialStep.completedMessage
                     ? tutorialStep.completedMessage
                     : tutorialStep.instruction}
@@ -398,12 +401,12 @@ export const WarRoom: React.FC<WarRoomProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
               {tutorialStep.stepNumber > 1 && tutorialStep.id !== 'complete' && (
                 <button
                   type="button"
                   onClick={onTutorialBack}
-                  className="min-h-[44px] px-3 rounded border border-slate-600 hover:bg-slate-800 text-slate-200 font-mono text-xs flex items-center gap-1 whitespace-nowrap"
+                  className="min-h-[40px] px-3 rounded border border-slate-600 hover:bg-slate-800 text-slate-200 font-mono text-xs flex items-center gap-1 whitespace-nowrap"
                 >
                   <ChevronLeft className="w-4 h-4" />
                   Back
@@ -414,7 +417,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                 <button
                   type="button"
                   onClick={onTutorialContinue}
-                  className={`min-h-[44px] px-4 rounded font-mono text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
+                  className={`min-h-[40px] px-3.5 rounded font-mono text-xs font-bold flex items-center gap-1 whitespace-nowrap transition-colors ${
                     tutorialStepCompleted
                       ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
                       : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
@@ -430,16 +433,16 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                   <button
                     type="button"
                     onClick={onTutorialStartSolo}
-                    className="min-h-[44px] px-4 rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-mono text-xs font-bold whitespace-nowrap"
+                    className="min-h-[40px] px-3.5 rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-mono text-xs font-bold whitespace-nowrap"
                   >
-                    Start Full Match vs AI
+                    Start Match vs AI
                   </button>
                   <button
                     type="button"
                     onClick={onTutorialDismiss}
-                    className="min-h-[44px] px-3.5 rounded border border-slate-600 hover:bg-slate-800 text-slate-200 font-mono text-xs whitespace-nowrap"
+                    className="min-h-[40px] px-3 rounded border border-slate-600 hover:bg-slate-800 text-slate-200 font-mono text-xs whitespace-nowrap"
                   >
-                    Keep Playing Here
+                    Keep Playing
                   </button>
                 </>
               )}
@@ -447,7 +450,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
           </div>
         )}
 
-        {/* Map Canvas Container */}
+        {/* FULL-WIDTH, FULL-HEIGHT MAP CANVAS */}
         <div className="flex-1 min-h-0 relative overflow-hidden">
           <TacticalMap
             state={state}
@@ -455,27 +458,66 @@ export const WarRoom: React.FC<WarRoomProps> = ({
             selectedHunterId={selectedHunterId}
             showPossibleZones={showPossibleZones}
             highlightCityIds={dynamicHighlightCityIds}
+            activeHint={activeHint}
             onCityTap={onCityTap}
           />
 
-          {/* Latest Radar Scan Floating Readout (visible when scan just ran this turn) */}
-          {state.lastScanResult && state.lastScanResult.turn === state.turn && (
-            <div
-              className={`absolute top-3 left-1/2 -translate-x-1/2 z-10 px-4 py-2 rounded border font-mono text-xs font-semibold shadow-lg ${
-                state.lastScanResult.detectedNearby
-                  ? 'bg-[#1C1207]/95 border-amber-400 text-amber-200'
-                  : 'bg-[#0B121D]/95 border-cyan-500/50 text-cyan-200'
-              }`}
-            >
-              {state.lastScanResult.detectedNearby
-                ? `RADAR PING: Agent X is 1 hop from Agent ${state.lastScanResult.agentLabel}!`
-                : 'RADAR SCAN CLEAR: Agent X is not adjacent to any Hunter.'}
+          {/* Floating Tactical Hint Advisor Card (never steals permanent vertical screen height!) */}
+          {activeHint && isMyTurn && (
+            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 w-[min(92%,560px)] px-3.5 py-2.5 rounded-md bg-[#131107]/95 border border-yellow-400/75 shadow-[0_10px_30px_rgba(0,0,0,0.65)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Lightbulb className="w-4 h-4 text-yellow-300 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-mono text-xs font-bold text-yellow-200">
+                    HINT: {activeHint.title}
+                  </div>
+                  <p className="text-xs text-slate-200 leading-snug mt-0.5">
+                    {activeHint.reason}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                <button
+                  type="button"
+                  onClick={onApplyHint}
+                  className="min-h-[40px] px-3.5 rounded bg-yellow-400 hover:bg-yellow-300 text-slate-950 font-mono text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  Play Move
+                </button>
+                <button
+                  type="button"
+                  onClick={onDismissHint}
+                  className="min-w-[38px] min-h-[40px] rounded border border-slate-700 hover:bg-slate-800 text-slate-300 flex items-center justify-center transition-colors"
+                  aria-label="Dismiss hint"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           )}
+
+          {/* Latest Radar Scan Floating Readout (offset below hint if both active) */}
+          {state.lastScanResult &&
+            state.lastScanResult.turn === state.turn &&
+            !activeHint && (
+              <div
+                className={`absolute top-2.5 left-1/2 -translate-x-1/2 z-10 px-4 py-1.5 rounded border font-mono text-xs font-semibold shadow-lg ${
+                  state.lastScanResult.detectedNearby
+                    ? 'bg-[#1C1207]/95 border-amber-400 text-amber-200'
+                    : 'bg-[#0B121D]/95 border-cyan-500/50 text-cyan-200'
+                }`}
+              >
+                {state.lastScanResult.detectedNearby
+                  ? `RADAR PING: Agent X is 1 hop from Agent ${state.lastScanResult.agentLabel}!`
+                  : 'RADAR SCAN CLEAR: Agent X is not adjacent to any Hunter.'}
+              </div>
+            )}
         </div>
 
-        {/* Bottom Command Deck (ZERO CURRENCY — Pure Tactical Controls!) */}
-        <footer className="px-3 md:px-5 py-2.5 border-t border-slate-800/90 bg-[#0A0E14] flex flex-wrap items-center justify-between gap-3 shrink-0 z-20">
+        {/* ROW 2: Unified Bottom Tactical Command Deck (Agents + Hint + Tools) */}
+        <footer className="min-h-[52px] px-2.5 md:px-4 py-1.5 border-t border-slate-800/90 bg-[#0A0E14] flex flex-wrap items-center justify-between gap-2 shrink-0 z-20">
           {viewerRole === 'hunters' ? (
             <>
               {/* 3 Hunter Agent Selector Buttons */}
@@ -489,7 +531,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                       type="button"
                       disabled={!isMyTurn || h.movedThisTurn}
                       onClick={() => onSelectHunter(h.id)}
-                      className={`min-h-[48px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                      className={`min-h-[42px] px-2.5 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                         h.movedThisTurn
                           ? 'border-slate-800 bg-[#090D13] text-slate-500'
                           : isSelected
@@ -497,6 +539,11 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                             : 'border-slate-700 bg-[#0E141E] hover:bg-slate-800 text-slate-200'
                       }`}
                     >
+                      <SpyIcon
+                        className={`w-5 h-5 shrink-0 ${
+                          h.movedThisTurn ? 'opacity-35' : ''
+                        }`}
+                      />
                       <span
                         className={`w-5 h-5 rounded-sm flex items-center justify-center text-[11px] font-bold ${
                           h.movedThisTurn
@@ -514,28 +561,47 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                 })}
               </div>
 
-              {/* Hunter Radar Scan Tool (Limited uses, no currency) */}
-              <button
-                type="button"
-                disabled={!isMyTurn || state.hunterScansLeft <= 0}
-                onClick={onTriggerRadarScan}
-                className={`min-h-[48px] px-4 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
-                  tutorialStep?.highlightControl === 'scan' &&
-                  !tutorialStepCompleted
-                    ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
-                    : isMyTurn && state.hunterScansLeft > 0
-                      ? 'border-cyan-500/50 bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-200'
-                      : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
-                }`}
-              >
-                <Radar className="w-4 h-4 shrink-0" />
-                <span>Radar Scan ({state.hunterScansLeft} left)</span>
-              </button>
+              {/* Right Controls: Tactical Hint + Radar Scan */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!isMyTurn}
+                  onClick={onRequestHint}
+                  className={`min-h-[42px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    activeHint
+                      ? 'border-yellow-400 bg-yellow-400 text-slate-950 font-bold'
+                      : isMyTurn
+                        ? 'border-yellow-500/55 bg-yellow-500/12 hover:bg-yellow-500/22 text-yellow-200'
+                        : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Lightbulb className="w-4 h-4 shrink-0" />
+                  <span>Hint</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!isMyTurn || state.hunterScansLeft <= 0}
+                  onClick={onTriggerRadarScan}
+                  className={`min-h-[42px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    tutorialStep?.highlightControl === 'scan' &&
+                    !tutorialStepCompleted
+                      ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
+                      : isMyTurn && state.hunterScansLeft > 0
+                        ? 'border-cyan-500/50 bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-200'
+                        : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Radar className="w-4 h-4 shrink-0" />
+                  <span>Radar Scan ({state.hunterScansLeft})</span>
+                </button>
+              </div>
             </>
           ) : (
             <>
               {/* Agent X Status Prompt */}
               <div className="font-mono text-xs text-slate-200 flex items-center gap-2">
+                <AgentXIcon className="w-5 h-5 shrink-0" />
                 <span className="text-rose-400 font-bold">
                   {state.nodes[state.agentXCityId]?.name}
                 </span>
@@ -545,17 +611,33 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                     ? state.agentXDoubleMoveActive
                       ? 'Tap your 2nd destination city'
                       : 'Tap any glowing connected city to move'
-                    : 'Waiting for Hunters to finish their turn...'}
+                    : 'Waiting for Hunters...'}
                 </span>
               </div>
 
-              {/* Agent X Gadgets (Blackout & Double Move — Limited Tokens, Zero Currency) */}
+              {/* Agent X Controls: Hint + Blackout + Double Move */}
               <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={!isMyTurn}
+                  onClick={onRequestHint}
+                  className={`min-h-[42px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    activeHint
+                      ? 'border-yellow-400 bg-yellow-400 text-slate-950 font-bold'
+                      : isMyTurn
+                        ? 'border-yellow-500/55 bg-yellow-500/12 hover:bg-yellow-500/22 text-yellow-200'
+                        : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Lightbulb className="w-4 h-4 shrink-0" />
+                  <span>Hint</span>
+                </button>
+
                 <button
                   type="button"
                   disabled={!isMyTurn || state.agentXBlackoutsLeft <= 0}
                   onClick={onToggleBlackout}
-                  className={`min-h-[48px] px-4 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  className={`min-h-[42px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                     blackoutArmed
                       ? 'border-amber-400 bg-amber-400 text-slate-950 font-bold'
                       : isMyTurn && state.agentXBlackoutsLeft > 0
@@ -567,7 +649,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                   <span>
                     {blackoutArmed
                       ? `Blackout Armed (${state.agentXBlackoutsLeft})`
-                      : `Blackout (${state.agentXBlackoutsLeft} left)`}
+                      : `Blackout (${state.agentXBlackoutsLeft})`}
                   </span>
                 </button>
 
@@ -579,7 +661,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                     state.agentXDoubleMovesLeft <= 0
                   }
                   onClick={onToggleDoubleMove}
-                  className={`min-h-[48px] px-4 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  className={`min-h-[42px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
                     doubleMoveArmed || state.agentXDoubleMoveActive
                       ? 'border-rose-400 bg-rose-500 text-slate-950 font-bold'
                       : isMyTurn && state.agentXDoubleMovesLeft > 0
@@ -593,7 +675,7 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                       ? 'Double Move: Step 2'
                       : doubleMoveArmed
                         ? `Double Move Armed (${state.agentXDoubleMovesLeft})`
-                        : `Double Move (${state.agentXDoubleMovesLeft} left)`}
+                        : `Double Move (${state.agentXDoubleMovesLeft})`}
                   </span>
                 </button>
               </div>
@@ -602,9 +684,9 @@ export const WarRoom: React.FC<WarRoomProps> = ({
         </footer>
       </div>
 
-      {/* Collapsible Travel Log & Live Chat Sidebar */}
+      {/* Collapsible Travel Log & Live Chat Sidebar (Overlay on tablets/laptops so map stays 100% width) */}
       {sidebarOpen && (
-        <div className="fixed inset-y-0 right-0 z-30 w-[85vw] max-w-[360px] lg:static lg:w-[27%] lg:min-w-[285px] lg:max-w-[375px] h-full shrink-0 shadow-2xl lg:shadow-none">
+        <div className="fixed inset-y-0 right-0 z-30 w-[85vw] max-w-[360px] 2xl:static 2xl:w-[24%] 2xl:min-w-[290px] 2xl:max-w-[360px] h-full shrink-0 shadow-2xl 2xl:shadow-none">
           <CommsSidebar
             state={state}
             viewerRole={viewerRole}

@@ -125,7 +125,7 @@ export type PlayerAction =
     };
 
 export const GAME_RULES = {
-  MAP_WIDTH: 1000,
+  MAP_WIDTH: 1280,
   MAP_HEIGHT: 620,
   MAX_TURNS: 20,
   REVEAL_TURNS: [3, 7, 11, 15, 19] as readonly number[],

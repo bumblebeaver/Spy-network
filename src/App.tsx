@@ -3,7 +3,12 @@ import { soundEngine } from './audio/soundEngine';
 import { HelpModal } from './components/HelpModal';
 import { LobbyScreen } from './components/LobbyScreen';
 import { WarRoom } from './components/WarRoom';
-import { computeAgentXAiAction, computeHunterAiAction } from './game/ai';
+import {
+  computeAgentXAiAction,
+  computeHunterAiAction,
+  computeTacticalHint,
+  TacticalHint,
+} from './game/ai';
 import {
   applyPlayerAction,
   getLegalAgentXMoves,
@@ -114,8 +119,9 @@ export default function App() {
   const [blackoutArmed, setBlackoutArmed] = useState(false);
   const [doubleMoveArmed, setDoubleMoveArmed] = useState(false);
   const [showPossibleZones, setShowPossibleZones] = useState(false);
+  const [activeHint, setActiveHint] = useState<TacticalHint | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+    typeof window !== 'undefined' ? window.innerWidth >= 1440 : false
   );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
@@ -208,6 +214,11 @@ export default function App() {
       setSelectedHunterId(nextAvailable ? nextAvailable.id : null);
     }
   }, [gameState, viewerRole, selectedHunterId]);
+
+  // Clear any displayed hint whenever the game state advances
+  useEffect(() => {
+    setActiveHint(null);
+  }, [gameState]);
 
   // PeerJS network manager setup
   const ensurePeerManager = useCallback(() => {
@@ -616,10 +627,37 @@ export default function App() {
 
   const handleSelectHunter = (hunterId: HunterUnit['id']) => {
     setSelectedHunterId(hunterId);
+    setActiveHint(null);
     soundEngine.playSelect();
   };
 
+  const handleRequestHint = () => {
+    const current = stateRef.current;
+    if (!current || current.status !== 'playing') return;
+    if (activeHint) {
+      setActiveHint(null);
+      return;
+    }
+    const hint = computeTacticalHint(current, viewerRole, selectedHunterId);
+    if (!hint) return;
+    if (hint.hunterId && viewerRole === 'hunters') {
+      setSelectedHunterId(hint.hunterId);
+    }
+    setActiveHint(hint);
+    soundEngine.playSelect();
+  };
+
+  const handleApplyHint = () => {
+    if (!activeHint) return;
+    const actionToRun = activeHint.action;
+    setActiveHint(null);
+    setBlackoutArmed(false);
+    setDoubleMoveArmed(false);
+    submitAction(actionToRun);
+  };
+
   const handleTriggerRadarScan = () => {
+    setActiveHint(null);
     submitAction({ type: 'HUNTER_RADAR_SCAN' });
   };
 
@@ -745,6 +783,7 @@ export default function App() {
           blackoutArmed={blackoutArmed}
           doubleMoveArmed={doubleMoveArmed}
           showPossibleZones={showPossibleZones}
+          activeHint={activeHint}
           sidebarOpen={sidebarOpen}
           unreadChatCount={unreadChatCount}
           messages={messages}
@@ -778,6 +817,9 @@ export default function App() {
             soundEngine.playSelect();
           }}
           onTogglePossibleZones={handleTogglePossibleZones}
+          onRequestHint={handleRequestHint}
+          onApplyHint={handleApplyHint}
+          onDismissHint={() => setActiveHint(null)}
           onToggleSidebar={handleToggleSidebar}
           onSendChat={handleSendChat}
           onToggleMute={handleToggleMute}
