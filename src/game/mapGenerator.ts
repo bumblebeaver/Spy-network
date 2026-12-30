@@ -1,32 +1,11 @@
 import {
+  AgentXGameState,
   CityNode,
-  GAME_CONSTANTS,
-  GameState,
-  MapEdge,
+  GAME_RULES,
+  HunterUnit,
+  TransitRoute,
+  TransitType,
 } from './types';
-
-const GLOBAL_CITIES = [
-  'LONDON',
-  'BERLIN',
-  'TOKYO',
-  'CAIRO',
-  'VIENNA',
-  'HAVANA',
-  'GENEVA',
-  'PRAGUE',
-  'ISTANBUL',
-  'LISBON',
-  'MOSCOW',
-  'REYKJAVIK',
-  'HONG KONG',
-  'BEIRUT',
-  'ZURICH',
-  'SINGAPORE',
-  'HELSINKI',
-  'WARSAW',
-  'TANGIER',
-  'STOCKHOLM',
-];
 
 function createSeededRng(seed: number): () => number {
   let a = seed >>> 0;
@@ -39,219 +18,229 @@ function createSeededRng(seed: number): () => number {
   };
 }
 
-function shuffled<T>(items: T[], rng: () => number): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-function jitter(rng: () => number, amount: number): number {
-  return Math.round((rng() * 2 - 1) * amount);
-}
-
-interface NodeBlueprint {
+interface CityBlueprint {
   id: string;
+  name: string;
   x: number;
   y: number;
-  isHQ: boolean;
-  isChokepoint: boolean;
-  owner: 'cyan' | 'crimson' | 'neutral';
-  garrison: number;
+  isHub: boolean;
 }
 
-export function createInitialGameState(
-  seed: number,
-  cyanCodename = 'ALPHA',
-  crimsonCodename = 'OMEGA',
-  options?: { tutorialMode?: boolean }
-): GameState {
-  const rng = createSeededRng(seed);
-  const cityNames = options?.tutorialMode
-    ? [
-        'LONDON',
-        'VIENNA',
-        'LISBON',
-        'BERLIN',
-        'GENEVA',
-        'PRAGUE',
-        'CAIRO',
-        'HAVANA',
-        'TOKYO',
-        'ZURICH',
-        'WARSAW',
-        'ISTANBUL',
-        'BEIRUT',
-        'HELSINKI',
-        'TANGIER',
-        'MOSCOW',
-      ]
-    : shuffled(GLOBAL_CITIES, rng).slice(0, 16);
+// 18 iconic Cold War European & Mediterranean cities cleanly spaced across a 1000x620 landscape map
+const CITY_BLUEPRINTS: CityBlueprint[] = [
+  { id: 'LON', name: 'LONDON', x: 96, y: 175, isHub: true },
+  { id: 'LIS', name: 'LISBON', x: 76, y: 455, isHub: false },
+  { id: 'PAR', name: 'PARIS', x: 222, y: 268, isHub: true },
+  { id: 'MAD', name: 'MADRID', x: 208, y: 478, isHub: false },
+  { id: 'TAN', name: 'TANGIER', x: 186, y: 562, isHub: false },
+  { id: 'AMS', name: 'AMSTERDAM', x: 318, y: 132, isHub: false },
+  { id: 'ZUR', name: 'ZURICH', x: 356, y: 318, isHub: false },
+  { id: 'GEN', name: 'GENEVA', x: 342, y: 432, isHub: false },
+  { id: 'BER', name: 'BERLIN', x: 478, y: 152, isHub: true },
+  { id: 'PRG', name: 'PRAGUE', x: 520, y: 274, isHub: false },
+  { id: 'VIE', name: 'VIENNA', x: 548, y: 386, isHub: true },
+  { id: 'ROM', name: 'ROME', x: 492, y: 518, isHub: true },
+  { id: 'STO', name: 'STOCKHOLM', x: 642, y: 84, isHub: false },
+  { id: 'WAR', name: 'WARSAW', x: 678, y: 202, isHub: false },
+  { id: 'ATH', name: 'ATHENS', x: 688, y: 528, isHub: false },
+  { id: 'HEL', name: 'HELSINKI', x: 822, y: 102, isHub: false },
+  { id: 'MOS', name: 'MOSCOW', x: 912, y: 224, isHub: true },
+  { id: 'IST', name: 'ISTANBUL', x: 846, y: 446, isHub: true },
+];
 
-  const W = GAME_CONSTANTS.MAP_WIDTH;
-  const H = GAME_CONSTANTS.MAP_HEIGHT;
+// Clean multi-layered transit network:
+// - ROAD: short local corridors
+// - RAIL: medium regional express lines
+// - FLIGHT: long-range covert air links between major hubs
+const ROUTE_BLUEPRINTS: Array<[string, string, TransitType]> = [
+  // Local Road Network (short 1-hop connections)
+  ['LON', 'PAR', 'road'],
+  ['LON', 'AMS', 'road'],
+  ['LIS', 'MAD', 'road'],
+  ['LIS', 'TAN', 'road'],
+  ['MAD', 'TAN', 'road'],
+  ['MAD', 'PAR', 'road'],
+  ['MAD', 'GEN', 'road'],
+  ['PAR', 'AMS', 'road'],
+  ['PAR', 'ZUR', 'road'],
+  ['PAR', 'GEN', 'road'],
+  ['AMS', 'BER', 'road'],
+  ['AMS', 'ZUR', 'road'],
+  ['ZUR', 'GEN', 'road'],
+  ['ZUR', 'BER', 'road'],
+  ['ZUR', 'PRG', 'road'],
+  ['ZUR', 'VIE', 'road'],
+  ['GEN', 'ROM', 'road'],
+  ['BER', 'PRG', 'road'],
+  ['BER', 'WAR', 'road'],
+  ['BER', 'STO', 'road'],
+  ['PRG', 'VIE', 'road'],
+  ['PRG', 'WAR', 'road'],
+  ['VIE', 'ROM', 'road'],
+  ['VIE', 'ATH', 'road'],
+  ['VIE', 'IST', 'road'],
+  ['ROM', 'ATH', 'road'],
+  ['STO', 'HEL', 'road'],
+  ['STO', 'WAR', 'road'],
+  ['WAR', 'MOS', 'road'],
+  ['WAR', 'IST', 'road'],
+  ['HEL', 'MOS', 'road'],
+  ['ATH', 'IST', 'road'],
+  ['MOS', 'IST', 'road'],
 
-  // Deterministic mirrored jitter so left and right halves are strictly symmetrical
-  const jFlankX = options?.tutorialMode ? 0 : jitter(rng, 16);
-  const jFlankY = options?.tutorialMode ? 0 : jitter(rng, 22);
-  const jOuterX = options?.tutorialMode ? 0 : jitter(rng, 20);
-  const jOuterY = options?.tutorialMode ? 0 : jitter(rng, 16);
-  const jMidX = options?.tutorialMode ? 0 : jitter(rng, 18);
-  const jMidY = options?.tutorialMode ? 0 : jitter(rng, 26);
-  const jChokeX = options?.tutorialMode ? 0 : jitter(rng, 10);
-  const jChokeY = options?.tutorialMode ? 0 : jitter(rng, 18);
+  // Express Rail Lines (medium cross-region corridors)
+  ['LON', 'BER', 'rail'],
+  ['LIS', 'GEN', 'rail'],
+  ['PAR', 'VIE', 'rail'],
+  ['MAD', 'ROM', 'rail'],
+  ['AMS', 'STO', 'rail'],
+  ['ZUR', 'ROM', 'rail'],
+  ['BER', 'MOS', 'rail'],
+  ['PRG', 'IST', 'rail'],
+  ['WAR', 'HEL', 'rail'],
+  ['GEN', 'ATH', 'rail'],
 
-  // Garrisons: outer flanks 5-6, mid ring 6-8, central chokepoints 8-10 (strictly mirrored)
-  const gFlankTop = options?.tutorialMode ? 5 : 5 + Math.floor(rng() * 2); // 5..6
-  const gFlankBot = options?.tutorialMode ? 5 : 5 + Math.floor(rng() * 2); // 5..6
-  const gMidTop = options?.tutorialMode ? 7 : 6 + Math.floor(rng() * 3); // 6..8
-  const gMidCenter = options?.tutorialMode ? 6 : 6 + Math.floor(rng() * 2); // 6..7
-  const gMidBot = options?.tutorialMode ? 7 : 6 + Math.floor(rng() * 3); // 6..8
-  const gChokeTop = options?.tutorialMode ? 8 : 8 + Math.floor(rng() * 3); // 8..10
-  const gChokeBot = options?.tutorialMode ? 9 : 8 + Math.floor(rng() * 3); // 8..10
-
-  const blueprints: NodeBlueprint[] = [
-    // Left half (Cyan side)
-    { id: 'L0', x: 76, y: H / 2, isHQ: true, isChokepoint: false, owner: 'cyan', garrison: options?.tutorialMode ? 18 : GAME_CONSTANTS.HQ_STARTING_OPERATIVES },
-    { id: 'L1', x: 198 + jFlankX, y: 152 + jFlankY, isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gFlankTop },
-    { id: 'L2', x: 198 + jFlankX, y: H - (152 + jFlankY), isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gFlankBot },
-    { id: 'L3', x: 336 + jOuterX, y: 94 + jOuterY, isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gMidTop },
-    { id: 'L4', x: 304 + jMidX, y: H / 2 + jMidY, isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gMidCenter },
-    { id: 'L5', x: 336 + jOuterX, y: H - (94 + jOuterY), isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gMidBot },
-    { id: 'CL0', x: 444 + jChokeX, y: 204 + jChokeY, isHQ: false, isChokepoint: true, owner: 'neutral', garrison: gChokeTop },
-    { id: 'CL1', x: 444 + jChokeX, y: H - (204 + jChokeY), isHQ: false, isChokepoint: true, owner: 'neutral', garrison: gChokeBot },
-
-    // Right half (Crimson side — exact mirror across X = W / 2)
-    { id: 'R0', x: W - 76, y: H / 2, isHQ: true, isChokepoint: false, owner: 'crimson', garrison: options?.tutorialMode ? 10 : GAME_CONSTANTS.HQ_STARTING_OPERATIVES },
-    { id: 'R1', x: W - (198 + jFlankX), y: 152 + jFlankY, isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gFlankTop },
-    { id: 'R2', x: W - (198 + jFlankX), y: H - (152 + jFlankY), isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gFlankBot },
-    { id: 'R3', x: W - (336 + jOuterX), y: 94 + jOuterY, isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gMidTop },
-    { id: 'R4', x: W - (304 + jMidX), y: H / 2 + jMidY, isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gMidCenter },
-    { id: 'R5', x: W - (336 + jOuterX), y: H - (94 + jOuterY), isHQ: false, isChokepoint: false, owner: 'neutral', garrison: gMidBot },
-    { id: 'CR0', x: W - (444 + jChokeX), y: 204 + jChokeY, isHQ: false, isChokepoint: true, owner: 'neutral', garrison: gChokeTop },
-    { id: 'CR1', x: W - (444 + jChokeX), y: H - (204 + jChokeY), isHQ: false, isChokepoint: true, owner: 'neutral', garrison: gChokeBot },
-  ];
-
-  const nodes: Record<string, CityNode> = {};
-  blueprints.forEach((bp, idx) => {
-    nodes[bp.id] = {
-      id: bp.id,
-      name: cityNames[idx],
-      x: bp.x,
-      y: bp.y,
-      owner: bp.owner,
-      operatives: bp.garrison,
-      specialization: 'safe_house',
-      isHQ: bp.isHQ,
-      isChokepoint: bp.isChokepoint,
-      jammedUntil: 0,
-      compromisedBy: null,
-      lastCapturedAt: -10000,
-    };
-  });
-
-  // Symmetrical base edges + seed-selected tactical corridor variant
-  const basePairs: [string, string][] = [
-    // Left wing
-    ['L0', 'L1'],
-    ['L0', 'L2'],
-    ['L0', 'L4'],
-    ['L1', 'L3'],
-    ['L1', 'L4'],
-    ['L2', 'L4'],
-    ['L2', 'L5'],
-    ['L3', 'CL0'],
-    ['L4', 'CL0'],
-    ['L4', 'CL1'],
-    ['L5', 'CL1'],
-    // Right wing (exact mirror)
-    ['R0', 'R1'],
-    ['R0', 'R2'],
-    ['R0', 'R4'],
-    ['R1', 'R3'],
-    ['R1', 'R4'],
-    ['R2', 'R4'],
-    ['R2', 'R5'],
-    ['R3', 'CR0'],
-    ['R4', 'CR0'],
-    ['R4', 'CR1'],
-    ['R5', 'CR1'],
-    // Central bridges
-    ['CL0', 'CR0'],
-    ['CL1', 'CR1'],
-  ];
-
-  const variant = options?.tutorialMode ? 0 : Math.floor(rng() * 3);
-  if (variant === 0) {
-    // Vertical chokepoint spine + outer express routes
-    basePairs.push(['CL0', 'CL1'], ['CR0', 'CR1'], ['L3', 'R3'], ['L5', 'R5']);
-  } else if (variant === 1) {
-    // Diagonal central cross + flank vertical connections
-    basePairs.push(['CL0', 'CR1'], ['CL1', 'CR0'], ['L1', 'L2'], ['R1', 'R2']);
-  } else {
-    // Express northern/southern corridors + central spine + mid link
-    basePairs.push(['CL0', 'CL1'], ['CR0', 'CR1'], ['L3', 'R3'], ['L5', 'R5'], ['L1', 'L2'], ['R1', 'R2']);
-  }
-
-  const edges: MapEdge[] = [];
-  const adjacency: Record<string, string[]> = {};
-  Object.keys(nodes).forEach((id) => {
-    adjacency[id] = [];
-  });
-
-  const seenEdge = new Set<string>();
-  for (const [a, b] of basePairs) {
-    const key = a < b ? `${a}-${b}` : `${b}-${a}`;
-    if (seenEdge.has(key)) continue;
-    seenEdge.add(key);
-
-    const na = nodes[a];
-    const nb = nodes[b];
-    const length = Math.hypot(nb.x - na.x, nb.y - na.y);
-    edges.push({ id: key, a, b, length });
-    adjacency[a].push(b);
-    adjacency[b].push(a);
-  }
-
-  return {
-    seed,
-    elapsedMs: 0,
-    durationMs: GAME_CONSTANTS.MATCH_DURATION_MS,
-    paused: false,
-    status: 'playing',
-    nodes,
-    edges,
-    adjacency,
-    squads: [],
-    effects: [],
-    intel: {
-      cyan: 5,
-      crimson: 5,
-    },
-    sweepUntil: {
-      cyan: 0,
-      crimson: 0,
-    },
-    alerts: [
-      {
-        id: 'init-1',
-        timestampMs: 0,
-        severity: 'info',
-        message: 'NETWORK ONLINE. CAPTURE ENEMY SECTORS TO SECURE DOMINANCE.',
-        targetPlayer: 'all',
-      },
-    ],
-    victory: null,
-    codenames: {
-      cyan: cyanCodename.toUpperCase(),
-      crimson: crimsonCodename.toUpperCase(),
-    },
-    nextSeq: 1,
-  };
-}
+  // Covert Air Flights (long-range hub hops)
+  ['LON', 'ROM', 'flight'],
+  ['LON', 'MOS', 'flight'],
+  ['PAR', 'IST', 'flight'],
+  ['BER', 'IST', 'flight'],
+  ['VIE', 'MOS', 'flight'],
+  ['ROM', 'MOS', 'flight'],
+  ['LON', 'VIE', 'flight'],
+];
 
 export function generateRandomSeed(): number {
   return Math.floor(Math.random() * 900000) + 100000;
+}
+
+export function createAgentXGameState(
+  seed: number,
+  huntersCodename = 'MI6-CONTROL',
+  agentXCodename = 'AGENT-X',
+  options?: { tutorialMode?: boolean }
+): AgentXGameState {
+  const rng = createSeededRng(seed);
+
+  const nodes: Record<string, CityNode> = {};
+  for (const bp of CITY_BLUEPRINTS) {
+    nodes[bp.id] = { ...bp };
+  }
+
+  const routes: TransitRoute[] = ROUTE_BLUEPRINTS.map(([a, b, type], idx) => ({
+    id: `r-${idx}-${a}-${b}-${type}`,
+    a,
+    b,
+    type,
+  }));
+
+  // Deterministic starting positions:
+  // Hunters start spread across three regions; Agent X starts at least 2 hops away
+  let hunterStarts: [string, string, string];
+  let agentXStart: string;
+
+  if (options?.tutorialMode) {
+    // Crisp, friendly tutorial positions: Hunters closing in around central Europe, Agent X at PRAGUE
+    hunterStarts = ['LON', 'ROM', 'WAR'];
+    agentXStart = 'PRG';
+  } else {
+    const startPresets: Array<{
+      hunters: [string, string, string];
+      agentXPool: string[];
+    }> = [
+      { hunters: ['LON', 'ROM', 'HEL'], agentXPool: ['PRG', 'VIE', 'IST', 'MAD'] },
+      { hunters: ['LIS', 'BER', 'IST'], agentXPool: ['STO', 'MOS', 'GEN', 'PAR'] },
+      { hunters: ['PAR', 'STO', 'ATH'], agentXPool: ['MOS', 'LIS', 'TAN', 'WAR'] },
+      { hunters: ['AMS', 'TAN', 'MOS'], agentXPool: ['VIE', 'ROM', 'ATH', 'PRG'] },
+    ];
+    const preset = startPresets[Math.floor(rng() * startPresets.length)];
+    hunterStarts = preset.hunters;
+    agentXStart =
+      preset.agentXPool[Math.floor(rng() * preset.agentXPool.length)];
+  }
+
+  const hunters: HunterUnit[] = [
+    {
+      id: 'alpha',
+      label: 'ALPHA',
+      code: 'A',
+      cityId: hunterStarts[0],
+      movedThisTurn: false,
+    },
+    {
+      id: 'bravo',
+      label: 'BRAVO',
+      code: 'B',
+      cityId: hunterStarts[1],
+      movedThisTurn: false,
+    },
+    {
+      id: 'charlie',
+      label: 'CHARLIE',
+      code: 'C',
+      cityId: hunterStarts[2],
+      movedThisTurn: false,
+    },
+  ];
+
+  // In tutorial mode, start directly on Hunters' turn with Agent X already spotted at PRAGUE on Turn 1!
+  const isTutorial = Boolean(options?.tutorialMode);
+
+  return {
+    seed,
+    turn: 1,
+    maxTurns: GAME_RULES.MAX_TURNS,
+    activeTurn: isTutorial ? 'hunters' : 'agent_x',
+    status: 'playing',
+    nodes,
+    routes,
+    hunters,
+    agentXCityId: agentXStart,
+    agentXHistory: [agentXStart],
+    travelLog: isTutorial
+      ? [
+          {
+            turn: 1,
+            transit: 'road',
+            revealedCityId: agentXStart,
+            revealedCityName: nodes[agentXStart].name,
+          },
+        ]
+      : [],
+    lastRevealedCityId: isTutorial ? agentXStart : null,
+    lastRevealedTurn: isTutorial ? 1 : null,
+    agentXBlackoutsLeft: GAME_RULES.STARTING_BLACKOUTS,
+    agentXDoubleMovesLeft: GAME_RULES.STARTING_DOUBLE_MOVES,
+    agentXDoubleMoveActive: false,
+    hunterScansLeft: GAME_RULES.STARTING_HUNTER_SCANS,
+    lastScanResult: null,
+    events: [
+      {
+        id: 'ev-0',
+        turn: 1,
+        severity: 'info',
+        message: isTutorial
+          ? 'TRAINING MANHUNT: AGENT X SPOTTED IN PRAGUE. COORDINATE YOUR 3 HUNTERS.'
+          : 'OPERATION ACTIVE. AGENT X MOVES FIRST. RADAR REVEALS ON TURNS 3, 7, 11, 15, 19.',
+      },
+    ],
+    pulses: isTutorial
+      ? [
+          {
+            id: 'p-0',
+            type: 'reveal',
+            x: nodes[agentXStart].x,
+            y: nodes[agentXStart].y,
+            color: 'crimson',
+            label: 'SPOTTED',
+          },
+        ]
+      : [],
+    outcome: null,
+    codenames: {
+      hunters: huntersCodename.toUpperCase(),
+      agent_x: agentXCodename.toUpperCase(),
+    },
+    nextSeq: 1,
+  };
 }

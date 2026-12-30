@@ -1,68 +1,36 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Send, ShieldAlert, Radio, X } from 'lucide-react';
-import { getIntelRatePerSec } from '../game/engine';
-import { ChatMessage, GameMode, GameState, PlayerId } from '../game/types';
+import React, { useEffect, useRef, useState } from 'react';
+import { Footprints, Radio, Send, X } from 'lucide-react';
+import {
+  AgentXGameState,
+  ChatMessage,
+  GAME_RULES,
+  GameMode,
+  RoleId,
+} from '../game/types';
 
 interface CommsSidebarProps {
-  state: GameState;
-  viewer: PlayerId;
+  state: AgentXGameState;
+  viewerRole: RoleId;
   mode: GameMode;
   messages: ChatMessage[];
   onSendChat: (text: string) => void;
   onCloseMobile?: () => void;
 }
 
-function formatClock(ms: number): string {
-  const clamped = Math.max(0, Math.ceil(ms / 1000));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
 export const CommsSidebar: React.FC<CommsSidebarProps> = ({
   state,
-  viewer,
   mode,
   messages,
   onSendChat,
   onCloseMobile,
 }) => {
   const [draft, setDraft] = useState('');
-  const alertsEndRef = useRef<HTMLDivElement | null>(null);
+  const logEndRef = useRef<HTMLDivElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
-  const remainingMs = Math.max(0, state.durationMs - state.elapsedMs);
-  const myIntel = Math.floor(state.intel[viewer]);
-  const myIntelRate = getIntelRatePerSec(state, viewer);
-
-  const { cyanCount, crimsonCount, neutralCount, totalCount } = useMemo(() => {
-    let cyan = 0;
-    let crimson = 0;
-    let neutral = 0;
-    for (const node of Object.values(state.nodes)) {
-      if (node.owner === 'cyan') cyan++;
-      else if (node.owner === 'crimson') crimson++;
-      else neutral++;
-    }
-    return {
-      cyanCount: cyan,
-      crimsonCount: crimson,
-      neutralCount: neutral,
-      totalCount: cyan + crimson + neutral,
-    };
-  }, [state.nodes]);
-
-  const visibleAlerts = useMemo(
-    () =>
-      state.alerts.filter(
-        (a) => a.targetPlayer === 'all' || !a.targetPlayer || a.targetPlayer === viewer
-      ),
-    [state.alerts, viewer]
-  );
-
   useEffect(() => {
-    alertsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [visibleAlerts.length]);
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [state.travelLog.length]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -76,18 +44,18 @@ export const CommsSidebar: React.FC<CommsSidebarProps> = ({
     setDraft('');
   };
 
-  const timerUrgent = remainingMs <= 20000;
-  const timerWarn = remainingMs <= 60000 && !timerUrgent;
+  const isMultiplayer =
+    mode === 'multiplayer_host' || mode === 'multiplayer_guest';
 
   return (
     <aside className="h-full w-full flex flex-col bg-[#0B0F16] border-l border-slate-800/90 text-slate-200 select-none">
-      {/* Top Status Panel */}
-      <div className="p-4 border-b border-slate-800/80 space-y-3.5 shrink-0">
+      {/* Top Round & Radar Reveal Schedule */}
+      <div className="p-4 border-b border-slate-800/80 space-y-3 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Radio className="w-4 h-4 text-cyan-400 shrink-0" />
             <h2 className="font-mono text-xs font-semibold tracking-wider text-slate-300 truncate">
-              ENCRYPTED COMMS
+              TRAVEL LOG & COMMS
             </h2>
           </div>
           {onCloseMobile && (
@@ -95,131 +63,133 @@ export const CommsSidebar: React.FC<CommsSidebarProps> = ({
               type="button"
               onClick={onCloseMobile}
               className="lg:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded border border-slate-700/80 text-slate-300 hover:bg-slate-800"
-              aria-label="Close Comms Sidebar"
+              aria-label="Close Sidebar"
             >
               <X className="w-4 h-4" />
             </button>
           )}
         </div>
 
-        {/* Operation Clock & Intel Row */}
-        <div className="grid grid-cols-2 gap-3 pt-1">
-          <div className="bg-[#070A0E] border border-slate-800/90 rounded px-3 py-2">
-            <div className="text-[11px] font-mono text-slate-400">Clock</div>
-            <div
-              className={`font-mono text-2xl font-bold tabular-nums leading-tight mt-0.5 ${
-                timerUrgent
-                  ? 'text-rose-400'
-                  : timerWarn
-                    ? 'text-amber-300'
-                    : 'text-slate-100'
-              }`}
-            >
-              {formatClock(remainingMs)}
-            </div>
-          </div>
-
-          <div className="bg-[#070A0E] border border-slate-800/90 rounded px-3 py-2">
-            <div className="flex items-baseline justify-between gap-1">
-              <span className="text-[11px] font-mono text-slate-400">Intel</span>
-              <span className="text-[11px] font-mono text-cyan-400 tabular-nums">
-                +{myIntelRate.toFixed(1)}/s
-              </span>
-            </div>
-            <div className="font-mono text-2xl font-bold tabular-nums text-cyan-300 leading-tight mt-0.5">
-              {myIntel}
-            </div>
-          </div>
-        </div>
-
-        {/* City Control Tug-of-War Bar */}
+        {/* 20-Turn Radar Reveal Progress Strip */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-            <span className="text-cyan-300 font-semibold">
-              {state.codenames.cyan.slice(0, 8)} {cyanCount}
+          <div className="flex items-center justify-between font-mono text-[11px]">
+            <span className="text-slate-300 font-semibold tabular-nums">
+              Turn {state.turn} of {state.maxTurns}
             </span>
-            <span className="text-slate-500">Neutral {neutralCount}</span>
-            <span className="text-rose-400 font-semibold">
-              {crimsonCount} {state.codenames.crimson.slice(0, 8)}
-            </span>
+            <span className="text-rose-300">Red = Radar Reveal</span>
           </div>
-          <div className="h-2.5 w-full bg-slate-900 rounded-sm overflow-hidden flex border border-slate-800">
-            <div
-              className="bg-cyan-400 h-full transition-all duration-300"
-              style={{ width: `${(cyanCount / totalCount) * 100}%` }}
-            />
-            <div
-              className="bg-slate-700/60 h-full transition-all duration-300"
-              style={{ width: `${(neutralCount / totalCount) * 100}%` }}
-            />
-            <div
-              className="bg-rose-500 h-full transition-all duration-300"
-              style={{ width: `${(crimsonCount / totalCount) * 100}%` }}
-            />
+          <div className="grid grid-cols-10 gap-1">
+            {Array.from({ length: state.maxTurns }, (_, i) => {
+              const t = i + 1;
+              const isReveal = GAME_RULES.REVEAL_TURNS.includes(t);
+              const isCurrent = t === state.turn;
+              const isPast = t < state.turn;
+              return (
+                <div
+                  key={t}
+                  className={`h-5 rounded-[2px] flex items-center justify-center font-mono text-[10px] tabular-nums border ${
+                    isCurrent
+                      ? isReveal
+                        ? 'bg-rose-500 border-rose-300 text-slate-950 font-bold'
+                        : 'bg-cyan-400 border-cyan-200 text-slate-950 font-bold'
+                      : isPast
+                        ? isReveal
+                          ? 'bg-rose-950/80 border-rose-500/50 text-rose-300'
+                          : 'bg-slate-800/80 border-slate-700 text-slate-400'
+                        : isReveal
+                          ? 'bg-[#1A0C12] border-rose-500/45 text-rose-300'
+                          : 'bg-[#080B10] border-slate-800 text-slate-500'
+                  }`}
+                >
+                  {t}
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
 
-      {/* Middle Wiretap Log */}
+      {/* Middle Agent X Travel Log */}
       <div className="flex-1 min-h-0 flex flex-col border-b border-slate-800/80">
         <div className="px-4 py-2 border-b border-slate-800/60 flex items-center justify-between shrink-0 bg-[#090D14]">
           <div className="flex items-center gap-1.5">
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+            <Footprints className="w-3.5 h-3.5 text-rose-400" />
             <span className="font-mono text-[11px] font-semibold tracking-wider text-slate-300">
-              WIRETAP LOG
+              AGENT X TRAVEL LOG
             </span>
           </div>
           <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-            {visibleAlerts.length} events
+            {state.travelLog.length} moves
           </span>
         </div>
 
-        <div className="flex-1 overflow-y-auto war-scroll px-4 py-2.5 space-y-2 select-text">
-          {visibleAlerts.map((alert) => {
-            const colorClass =
-              alert.severity === 'breach'
-                ? 'text-amber-300'
-                : alert.severity === 'warning'
-                  ? 'text-rose-300'
-                  : alert.severity === 'capture'
-                    ? 'text-cyan-200'
-                    : 'text-slate-400';
+        <div className="flex-1 overflow-y-auto war-scroll px-4 py-2.5 space-y-1.5 select-text">
+          {state.travelLog.length === 0 ? (
+            <p className="font-mono text-xs text-slate-500 pt-1">
+              Awaiting Agent X&apos;s opening move...
+            </p>
+          ) : (
+            state.travelLog.map((entry, idx) => {
+              const transitColour =
+                entry.transit === 'flight'
+                  ? 'text-cyan-300'
+                  : entry.transit === 'rail'
+                    ? 'text-amber-300'
+                    : entry.transit === 'blackout'
+                      ? 'text-rose-300'
+                      : 'text-slate-300';
 
-            return (
-              <div
-                key={alert.id}
-                className="font-mono text-[11.5px] leading-relaxed border-b border-slate-800/40 pb-1.5 last:border-b-0"
-              >
-                <span className="text-slate-500 tabular-nums mr-1.5">
-                  [{formatClock(alert.timestampMs)}]
-                </span>
-                <span className={colorClass}>{alert.message}</span>
-              </div>
-            );
-          })}
-          <div ref={alertsEndRef} />
+              const transitText =
+                entry.transit === 'blackout'
+                  ? 'BLACKOUT (????)'
+                  : entry.transit.toUpperCase();
+
+              return (
+                <div
+                  key={`log-${idx}`}
+                  className={`font-mono text-xs flex items-center justify-between gap-2 py-1 border-b border-slate-800/50 last:border-b-0 ${
+                    entry.revealedCityName ? 'text-rose-200' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-slate-500 tabular-nums w-7 shrink-0">
+                      T{entry.turn}
+                      {entry.wasDoubleMoveSecondStep ? '+' : ''}
+                    </span>
+                    <span className={`font-semibold ${transitColour}`}>
+                      {transitText}
+                    </span>
+                  </div>
+                  {entry.revealedCityName && (
+                    <span className="text-rose-400 font-bold truncate">
+                      @ {entry.revealedCityName}
+                    </span>
+                  )}
+                </div>
+              );
+            })
+          )}
+          <div ref={logEndRef} />
         </div>
       </div>
 
-      {/* Bottom Live Chat Box */}
-      <div className="h-[38%] min-h-[175px] flex flex-col shrink-0 bg-[#080B11]">
+      {/* Bottom Live PeerJS Chat Box */}
+      <div className="h-[36%] min-h-[168px] flex flex-col shrink-0 bg-[#080B11]">
         <div className="px-4 py-2 border-b border-slate-800/60 flex items-center justify-between shrink-0">
           <span className="font-mono text-[11px] font-semibold tracking-wider text-slate-300">
-            DIRECT CHANNEL
+            ENCRYPTED CHAT
           </span>
           <span className="font-mono text-[11px] text-slate-500">
-            {mode === 'multiplayer_host' || mode === 'multiplayer_guest'
-              ? 'PeerJS Live'
-              : 'Local Log'}
+            {isMultiplayer ? 'PeerJS Live' : 'Local Log'}
           </span>
         </div>
 
         <div className="flex-1 overflow-y-auto war-scroll px-4 py-2 space-y-2 select-text">
           {messages.length === 0 ? (
-            <p className="font-mono text-xs text-slate-500 pt-2">
-              {mode === 'multiplayer_host' || mode === 'multiplayer_guest'
-                ? 'Channel open. Send encrypted dispatches to your opponent.'
-                : 'Solo operation active. Live peer messaging activates in 2-player matches.'}
+            <p className="font-mono text-xs text-slate-500 pt-1">
+              {isMultiplayer
+                ? 'Encrypted channel open. Message your opponent directly.'
+                : 'Solo match active. Direct chat connects live in 2-player matches.'}
             </p>
           ) : (
             messages.map((msg) => (
@@ -229,9 +199,9 @@ export const CommsSidebar: React.FC<CommsSidebarProps> = ({
                 </span>
                 <span
                   className={`font-semibold mr-1.5 ${
-                    msg.player === 'cyan'
+                    msg.role === 'hunters'
                       ? 'text-cyan-400'
-                      : msg.player === 'crimson'
+                      : msg.role === 'agent_x'
                         ? 'text-rose-400'
                         : 'text-amber-400'
                   }`}
@@ -254,7 +224,7 @@ export const CommsSidebar: React.FC<CommsSidebarProps> = ({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             maxLength={140}
-            placeholder="Transmit message..."
+            placeholder="Send message..."
             className="flex-1 min-w-0 h-11 px-3 rounded bg-[#0E141E] border border-slate-700/80 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
           />
           <button

@@ -1,28 +1,33 @@
 import React, { useMemo } from 'react';
-import { computeVisibility, getOpponent } from '../game/engine';
 import {
-  CityNode,
-  CovertOpType,
-  GAME_CONSTANTS,
-  GameState,
-  PlayerId,
+  computePossibleAgentXCities,
+  getLegalAgentXMoves,
+  getLegalHunterMoves,
+} from '../game/engine';
+import {
+  AgentXGameState,
+  GAME_RULES,
+  HunterUnit,
+  RoleId,
+  TransitRoute,
 } from '../game/types';
 
 interface TacticalMapProps {
-  state: GameState;
-  viewer: PlayerId;
-  selectedNodeId: string | null;
-  armedOp: Exclude<CovertOpType, 'sweep'> | null;
-  highlightNodeIds?: string[];
-  onNodeTap: (nodeId: string) => void;
-  onBackgroundTap: () => void;
+  state: AgentXGameState;
+  viewerRole: RoleId;
+  selectedHunterId: HunterUnit['id'] | null;
+  showPossibleZones: boolean;
+  highlightCityIds?: string[];
+  onCityTap: (cityId: string) => void;
 }
 
 function getHexagonPoints(cx: number, cy: number, r: number): string {
   const pts: string[] = [];
   for (let i = 0; i < 6; i++) {
     const angle = (Math.PI / 3) * i - Math.PI / 6;
-    pts.push(`${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`);
+    pts.push(
+      `${(cx + r * Math.cos(angle)).toFixed(1)},${(cy + r * Math.sin(angle)).toFixed(1)}`
+    );
   }
   return pts.join(' ');
 }
@@ -36,70 +41,111 @@ function getDiamondPoints(cx: number, cy: number, r: number): string {
   ].join(' ');
 }
 
+function getFlightCurvePath(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): string {
+  const mx = (ax + bx) / 2;
+  const my = (ay + by) / 2;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dist = Math.hypot(dx, dy) || 1;
+  // Gentle upward/outward arc so long-range flights never collide visually with roads
+  const lift = Math.min(62, dist * 0.14);
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const cx = mx + nx * lift;
+  const cy = my + ny * lift;
+  return `M ${ax} ${ay} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${bx} ${by}`;
+}
+
 export const TacticalMap: React.FC<TacticalMapProps> = ({
   state,
-  viewer,
-  selectedNodeId,
-  armedOp,
-  highlightNodeIds = [],
-  onNodeTap,
-  onBackgroundTap,
+  viewerRole,
+  selectedHunterId,
+  showPossibleZones,
+  highlightCityIds = [],
+  onCityTap,
 }) => {
-  const visibility = useMemo(
-    () => computeVisibility(state, viewer),
-    [state, viewer]
-  );
-
-  const opponent = getOpponent(viewer);
-  const selectedNeighbors = useMemo(() => {
-    if (!selectedNodeId) return new Set<string>();
-    return new Set(state.adjacency[selectedNodeId] || []);
-  }, [selectedNodeId, state.adjacency]);
-
-  const highlightSet = useMemo(() => new Set(highlightNodeIds), [highlightNodeIds]);
   const nodesList = useMemo(() => Object.values(state.nodes), [state.nodes]);
+  const highlightSet = useMemo(() => new Set(highlightCityIds), [highlightCityIds]);
 
-  const getOwnerPalette = (owner: CityNode['owner']) => {
-    if (owner === 'cyan') {
-      return {
-        stroke: '#22D3EE',
-        fill: '#082A36',
-        text: '#ECFEFF',
-        glow: 'url(#glow-cyan)',
-      };
+  const showAgentXRealPosition =
+    viewerRole === 'agent_x' || state.status === 'finished';
+
+  const possibleCities = useMemo(() => {
+    if (!showPossibleZones || viewerRole !== 'hunters' || state.status !== 'playing') {
+      return new Set<string>();
     }
-    if (owner === 'crimson') {
-      return {
-        stroke: '#F43F5E',
-        fill: '#350D17',
-        text: '#FFF1F2',
-        glow: 'url(#glow-crimson)',
-      };
+    return computePossibleAgentXCities(state);
+  }, [showPossibleZones, viewerRole, state]);
+
+  // Compute legal destinations and active origin city for the current player's turn
+  const { activeOriginCityId, legalTargetMap } = useMemo(() => {
+    const map = new Map<string, TransitRoute['type']>();
+    if (state.status !== 'playing' || state.activeTurn !== viewerRole) {
+      return { activeOriginCityId: null as string | null, legalTargetMap: map };
     }
-    return {
-      stroke: '#64748B',
-      fill: '#131922',
-      text: '#CBD5E1',
-      glow: undefined,
-    };
-  };
+
+    if (viewerRole === 'agent_x') {
+      for (const m of getLegalAgentXMoves(state)) {
+        map.set(m.cityId, m.transit);
+      }
+      return { activeOriginCityId: state.agentXCityId, legalTargetMap: map };
+    }
+
+    if (selectedHunterId) {
+      const hunter = state.hunters.find((h) => h.id === selectedHunterId);
+      if (hunter && !hunter.movedThisTurn) {
+        for (const m of getLegalHunterMoves(state, hunter.id)) {
+          map.set(m.cityId, m.transit);
+        }
+        return { activeOriginCityId: hunter.cityId, legalTargetMap: map };
+      }
+    }
+
+    return { activeOriginCityId: null as string | null, legalTargetMap: map };
+  }, [state, viewerRole, selectedHunterId]);
+
+  const hunterByCity = useMemo(() => {
+    const map = new Map<string, HunterUnit>();
+    for (const h of state.hunters) {
+      map.set(h.cityId, h);
+    }
+    return map;
+  }, [state.hunters]);
+
+  // Recent secret trail shown only to Agent X (or to everyone after match ends)
+  const revealedHistorySegments = useMemo(() => {
+    if (!showAgentXRealPosition || state.agentXHistory.length < 2) return [];
+    const history =
+      state.status === 'finished'
+        ? state.agentXHistory
+        : state.agentXHistory.slice(-5);
+    const segs: Array<{ x1: number; y1: number; x2: number; y2: number; idx: number }> = [];
+    for (let i = 0; i < history.length - 1; i++) {
+      const from = state.nodes[history[i]];
+      const to = state.nodes[history[i + 1]];
+      if (from && to) {
+        segs.push({ x1: from.x, y1: from.y, x2: to.x, y2: to.y, idx: i });
+      }
+    }
+    return segs;
+  }, [showAgentXRealPosition, state.agentXHistory, state.nodes, state.status]);
 
   return (
     <div
-      className="relative w-full h-full flex items-center justify-center overflow-hidden select-none"
+      className="relative w-full h-full flex items-center justify-center overflow-hidden select-none bg-[#070A0E]"
       style={{ touchAction: 'none' }}
     >
       <svg
-        viewBox={`0 0 ${GAME_CONSTANTS.MAP_WIDTH} ${GAME_CONSTANTS.MAP_HEIGHT}`}
+        viewBox={`0 0 ${GAME_RULES.MAP_WIDTH} ${GAME_RULES.MAP_HEIGHT}`}
         className="w-full h-full max-w-full max-h-full"
         preserveAspectRatio="xMidYMid meet"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            onBackgroundTap();
-          }
-        }}
         role="application"
-        aria-label="Spy Network Tactical Map"
+        aria-label="Spy Network Agent X Tactical Transit Map"
       >
         <defs>
           <filter id="glow-cyan" x="-45%" y="-45%" width="190%" height="190%">
@@ -110,7 +156,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             </feMerge>
           </filter>
           <filter id="glow-crimson" x="-45%" y="-45%" width="190%" height="190%">
-            <feGaussianBlur stdDeviation="4" result="blur" />
+            <feGaussianBlur stdDeviation="4.5" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
@@ -123,7 +169,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
-          <pattern id="war-grid" width="50" height="50" patternUnits="userSpaceOnUse">
+          <pattern id="agentx-grid" width="50" height="50" patternUnits="userSpaceOnUse">
             <path
               d="M 50 0 L 0 0 0 50"
               fill="none"
@@ -133,212 +179,152 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           </pattern>
         </defs>
 
-        {/* War-room grid background */}
+        {/* War-room grid backdrop */}
         <rect
           x="0"
           y="0"
-          width={GAME_CONSTANTS.MAP_WIDTH}
-          height={GAME_CONSTANTS.MAP_HEIGHT}
+          width={GAME_RULES.MAP_WIDTH}
+          height={GAME_RULES.MAP_HEIGHT}
           fill="#070A0E"
-          onClick={onBackgroundTap}
         />
         <rect
           x="0"
           y="0"
-          width={GAME_CONSTANTS.MAP_WIDTH}
-          height={GAME_CONSTANTS.MAP_HEIGHT}
-          fill="url(#war-grid)"
+          width={GAME_RULES.MAP_WIDTH}
+          height={GAME_RULES.MAP_HEIGHT}
+          fill="url(#agentx-grid)"
           pointerEvents="none"
         />
 
-        {/* Subtle war-room meridian & framing hairlines */}
-        <g pointerEvents="none" opacity="0.28">
-          <line
-            x1={GAME_CONSTANTS.MAP_WIDTH / 2}
-            y1="24"
-            x2={GAME_CONSTANTS.MAP_WIDTH / 2}
-            y2={GAME_CONSTANTS.MAP_HEIGHT - 24}
-            stroke="#334155"
-            strokeWidth="1"
-            strokeDasharray="3 8"
-          />
-          <line
-            x1="24"
-            y1={GAME_CONSTANTS.MAP_HEIGHT / 2}
-            x2={GAME_CONSTANTS.MAP_WIDTH - 24}
-            y2={GAME_CONSTANTS.MAP_HEIGHT / 2}
-            stroke="#1E293B"
-            strokeWidth="1"
-            strokeDasharray="3 10"
-          />
-          <circle
-            cx={GAME_CONSTANTS.MAP_WIDTH / 2}
-            cy={GAME_CONSTANTS.MAP_HEIGHT / 2}
-            r="165"
-            fill="none"
-            stroke="#1E293B"
-            strokeWidth="1"
-            strokeDasharray="2 8"
-          />
+        {/* Subtle war-room radar arcs */}
+        <g pointerEvents="none" opacity="0.22" stroke="#1E293B" fill="none">
+          <circle cx="500" cy="310" r="140" strokeDasharray="3 8" />
+          <circle cx="500" cy="310" r="280" strokeDasharray="2 10" />
+          <line x1="500" y1="18" x2="500" y2="602" strokeDasharray="3 9" />
+          <line x1="18" y1="310" x2="982" y2="310" strokeDasharray="3 9" />
         </g>
 
-        {/* Surveillance Sweep active tint */}
-        {visibility.sweepActive && (
-          <rect
-            x="8"
-            y="8"
-            width={GAME_CONSTANTS.MAP_WIDTH - 16}
-            height={GAME_CONSTANTS.MAP_HEIGHT - 16}
-            fill="none"
-            stroke={viewer === 'cyan' ? 'rgba(34, 211, 238, 0.35)' : 'rgba(244, 63, 94, 0.35)'}
-            strokeWidth="1.5"
-            strokeDasharray="8 6"
-            pointerEvents="none"
-          />
-        )}
-
-        {/* Dotted Flight Paths */}
+        {/* Transit Routes: Road, Rail, Flight */}
         <g pointerEvents="none">
-          {state.edges.map((edge) => {
-            const a = state.nodes[edge.a];
-            const b = state.nodes[edge.b];
+          {state.routes.map((route) => {
+            const a = state.nodes[route.a];
+            const b = state.nodes[route.b];
             if (!a || !b) return null;
 
-            const isConnectedToSelected =
-              selectedNodeId !== null &&
-              (edge.a === selectedNodeId || edge.b === selectedNodeId);
+            const isLegalFromActive =
+              activeOriginCityId !== null &&
+              ((route.a === activeOriginCityId && legalTargetMap.has(route.b)) ||
+                (route.b === activeOriginCityId && legalTargetMap.has(route.a)));
 
-            const selectedColor = viewer === 'cyan' ? '#22D3EE' : '#F43F5E';
+            const baseStroke =
+              route.type === 'flight'
+                ? '#22D3EE'
+                : route.type === 'rail'
+                  ? '#F59E0B'
+                  : '#64748B';
+
+            const dash =
+              route.type === 'flight'
+                ? '10 6'
+                : route.type === 'rail'
+                  ? '6 5'
+                  : '2 5';
+
+            const opacity = isLegalFromActive
+              ? 0.96
+              : route.type === 'flight'
+                ? 0.34
+                : route.type === 'rail'
+                  ? 0.42
+                  : 0.48;
+
+            const strokeWidth = isLegalFromActive
+              ? 2.8
+              : route.type === 'road'
+                ? 1.4
+                : 1.65;
+
+            if (route.type === 'flight') {
+              return (
+                <path
+                  key={route.id}
+                  d={getFlightCurvePath(a.x, a.y, b.x, b.y)}
+                  fill="none"
+                  stroke={baseStroke}
+                  strokeWidth={strokeWidth}
+                  strokeDasharray={dash}
+                  opacity={opacity}
+                  className={isLegalFromActive ? 'animate-dash-flow' : undefined}
+                />
+              );
+            }
 
             return (
-              <g key={edge.id}>
-                <line
-                  x1={a.x}
-                  y1={a.y}
-                  x2={b.x}
-                  y2={b.y}
-                  stroke={
-                    isConnectedToSelected
-                      ? selectedColor
-                      : 'rgba(148, 163, 184, 0.24)'
-                  }
-                  strokeWidth={isConnectedToSelected ? 2.2 : 1.35}
-                  strokeDasharray={isConnectedToSelected ? '5 7' : '3 7'}
-                  opacity={isConnectedToSelected ? 0.9 : 0.72}
-                  className={isConnectedToSelected ? 'animate-dash-flow' : undefined}
-                />
-              </g>
+              <line
+                key={route.id}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke={baseStroke}
+                strokeWidth={strokeWidth}
+                strokeDasharray={dash}
+                opacity={opacity}
+                className={isLegalFromActive ? 'animate-dash-flow' : undefined}
+              />
             );
           })}
         </g>
 
-        {/* Visual Effects Layer (Sonar captures, clashes, sweeps, defections) */}
+        {/* Agent X Trail (Visible to Agent X during match, or to everyone on debrief) */}
+        {revealedHistorySegments.length > 0 && (
+          <g pointerEvents="none">
+            {revealedHistorySegments.map((seg) => (
+              <line
+                key={`trail-${seg.idx}`}
+                x1={seg.x1}
+                y1={seg.y1}
+                x2={seg.x2}
+                y2={seg.y2}
+                stroke="#F43F5E"
+                strokeWidth="2.4"
+                strokeDasharray="4 4"
+                opacity="0.55"
+              />
+            ))}
+          </g>
+        )}
+
+        {/* Action Pulses */}
         <g pointerEvents="none">
-          {state.effects.map((fx) => {
-            const age = Math.min(1, Math.max(0, (state.elapsedMs - fx.createdAt) / fx.duration));
-            const alpha = Math.max(0, 1 - age);
-            const color =
-              fx.type === 'defection' || fx.type === 'jam'
-                ? '#F59E0B'
-                : fx.owner === 'cyan'
-                  ? '#22D3EE'
-                  : '#F43F5E';
-
-            if (fx.type === 'sweep') {
-              return (
-                <circle
-                  key={fx.id}
-                  cx={fx.x}
-                  cy={fx.y}
-                  r={24 + age * 880}
-                  fill="none"
-                  stroke={color}
-                  strokeWidth={2.5 * (1 - age * 0.6)}
-                  opacity={alpha * 0.75}
-                />
-              );
-            }
-
-            if (fx.type === 'capture') {
-              return (
-                <g key={fx.id}>
-                  <circle
-                    cx={fx.x}
-                    cy={fx.y}
-                    r={22 + age * 46}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={2.5}
-                    opacity={alpha * 0.85}
-                  />
-                  <circle
-                    cx={fx.x}
-                    cy={fx.y}
-                    r={18 + age * 26}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={1.2}
-                    opacity={alpha * 0.6}
-                  />
-                </g>
-              );
-            }
-
-            if (fx.type === 'defection') {
-              return (
-                <g key={fx.id}>
-                  <circle
-                    cx={fx.x}
-                    cy={fx.y}
-                    r={12 + age * 36}
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeWidth={2.4}
-                    strokeDasharray="4 3"
-                    opacity={alpha}
-                  />
-                  {fx.label && (
-                    <text
-                      x={fx.x}
-                      y={fx.y - 16 - age * 18}
-                      textAnchor="middle"
-                      fill="#FCD34D"
-                      fontSize="11"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fontWeight="700"
-                      opacity={alpha}
-                    >
-                      {fx.label}
-                    </text>
-                  )}
-                </g>
-              );
-            }
-
-            // Clash or Jam burst
+          {state.pulses.map((p) => {
+            const stroke =
+              p.color === 'crimson'
+                ? '#F43F5E'
+                : p.color === 'amber'
+                  ? '#F59E0B'
+                  : '#22D3EE';
             return (
-              <g key={fx.id}>
+              <g key={p.id} transform={`translate(${p.x}, ${p.y})`}>
                 <circle
-                  cx={fx.x}
-                  cy={fx.y}
-                  r={8 + age * 22}
+                  r="34"
                   fill="none"
-                  stroke={color}
-                  strokeWidth={1.8}
-                  opacity={alpha}
+                  stroke={stroke}
+                  strokeWidth="2"
+                  strokeDasharray="5 4"
+                  opacity="0.85"
                 />
-                {fx.label && (
+                {p.label && (
                   <text
-                    x={fx.x}
-                    y={fx.y - 12 - age * 14}
+                    x="0"
+                    y="-38"
                     textAnchor="middle"
-                    fill="#F8FAFC"
-                    fontSize="11"
+                    fill={stroke}
+                    fontSize="10"
                     fontFamily="IBM Plex Mono, monospace"
                     fontWeight="700"
-                    opacity={alpha}
                   >
-                    {fx.label}
+                    {p.label}
                   </text>
                 )}
               </g>
@@ -346,355 +332,239 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           })}
         </g>
 
-        {/* Moving Operative Squads */}
-        <g pointerEvents="none">
-          {state.squads.map((sq) => {
-            if (!visibility.visibleSquadIds.has(sq.id)) return null;
-            const from = state.nodes[sq.fromId];
-            const to = state.nodes[sq.toId];
-            if (!from || !to) return null;
-
-            const x = from.x + (to.x - from.x) * sq.progress;
-            const y = from.y + (to.y - from.y) * sq.progress;
-            const angleDeg = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI;
-            const isCyan = sq.owner === 'cyan';
-            const fill = isCyan ? '#22D3EE' : '#F43F5E';
-            const stroke = sq.isDefector ? '#F59E0B' : '#070A0E';
-
-            return (
-              <g key={sq.id} transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}>
-                {/* Direction Chevron / Glowing Triangle */}
-                <g
-                  transform={`rotate(${angleDeg.toFixed(1)})`}
-                  filter={isCyan ? 'url(#glow-cyan)' : 'url(#glow-crimson)'}
-                >
-                  <polygon
-                    points="11,0 -7,-6.5 -4,0 -7,6.5"
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={sq.isDefector ? 1.8 : 1.1}
-                  />
-                </g>
-
-                {/* Crisp Squad Number Badge */}
-                <g transform="translate(0, -16)">
-                  <rect
-                    x="-13"
-                    y="-8.5"
-                    width="26"
-                    height="15"
-                    rx="2"
-                    fill="#090D14"
-                    stroke={sq.isDefector ? '#F59E0B' : fill}
-                    strokeWidth="1.1"
-                  />
-                  <text
-                    x="0"
-                    y="2.5"
-                    textAnchor="middle"
-                    fill={isCyan ? '#ECFEFF' : '#FFF1F2'}
-                    fontSize="10"
-                    fontFamily="IBM Plex Mono, monospace"
-                    fontWeight="700"
-                  >
-                    {sq.count}
-                  </text>
-                </g>
-              </g>
-            );
-          })}
-        </g>
-
-        {/* 16 Global City Nodes */}
+        {/* 18 Global City Nodes & Active Pieces */}
         <g>
-          {nodesList.map((node) => {
-            const isVisible = visibility.visibleNodes.has(node.id);
-            const isSelected = selectedNodeId === node.id;
-            const isNeighborOfSelected = selectedNeighbors.has(node.id);
-            const isJammed = node.jammedUntil > state.elapsedMs;
-            const jamSecondsLeft = isJammed
-              ? Math.ceil((node.jammedUntil - state.elapsedMs) / 1000)
-              : 0;
-            const isCompromisedVisible = node.compromisedBy === viewer;
-            const isValidOpTarget =
-              armedOp !== null &&
-              node.owner === opponent &&
-              !(armedOp === 'double_agent' && node.compromisedBy === viewer);
-            const isHighlighted = highlightSet.has(node.id);
+          {nodesList.map((city) => {
+            const hunterHere = hunterByCity.get(city.id) || null;
+            const isAgentXHere =
+              showAgentXRealPosition && state.agentXCityId === city.id;
+            const isLastRevealed =
+              state.lastRevealedCityId === city.id &&
+              state.lastRevealedTurn !== null;
+            const legalTransit = legalTargetMap.get(city.id) || null;
+            const isPossibleZone = possibleCities.has(city.id);
+            const isHighlighted = highlightSet.has(city.id);
+            const isSelectedHunterHere =
+              hunterHere !== null &&
+              viewerRole === 'hunters' &&
+              state.activeTurn === 'hunters' &&
+              hunterHere.id === selectedHunterId;
 
-            const palette = getOwnerPalette(node.owner);
-            const showSpec = isVisible ? node.specialization : 'safe_house';
-            const opCount = Math.floor(node.operatives);
+            const legalRingColor =
+              legalTransit === 'flight'
+                ? '#22D3EE'
+                : legalTransit === 'rail'
+                  ? '#F59E0B'
+                  : '#E2E8F0';
 
             return (
               <g
-                key={node.id}
-                transform={`translate(${node.x}, ${node.y})`}
+                key={city.id}
+                transform={`translate(${city.x}, ${city.y})`}
                 className="cursor-pointer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNodeTap(node.id);
-                }}
+                onClick={() => onCityTap(city.id)}
               >
                 {/* Generous >= 48x48px touch hitbox */}
-                <circle r="40" fill="transparent" />
+                <circle r="38" fill="transparent" />
 
-                {/* Tutorial Highlight Beacon */}
+                {/* Tutorial Highlight Ring */}
                 {isHighlighted && (
                   <circle
-                    r="35"
+                    r="32"
                     fill="none"
                     stroke="#F59E0B"
-                    strokeWidth="2.4"
+                    strokeWidth="2.5"
                     strokeDasharray="6 4"
                     filter="url(#glow-amber)"
                   />
                 )}
 
-                {/* Valid Neighbor Destination Ring when a friendly city is selected */}
-                {isNeighborOfSelected && !armedOp && (
+                {/* Deduction Helper Ring ("Possible Zones" for Hunters) */}
+                {isPossibleZone && !isHighlighted && (
                   <circle
-                    r="32"
-                    fill="none"
-                    stroke={viewer === 'cyan' ? '#22D3EE' : '#F43F5E'}
-                    strokeWidth="1.5"
-                    strokeDasharray="4 4"
-                    opacity="0.7"
-                  />
-                )}
-
-                {/* Armed Covert Op Targeting Reticle on Enemy Cities */}
-                {isValidOpTarget && (
-                  <g filter="url(#glow-amber)">
-                    <circle
-                      r="33"
-                      fill="none"
-                      stroke="#F59E0B"
-                      strokeWidth="2"
-                      strokeDasharray="5 4"
-                    />
-                    <line x1="-38" y1="0" x2="-28" y2="0" stroke="#F59E0B" strokeWidth="1.8" />
-                    <line x1="28" y1="0" x2="38" y2="0" stroke="#F59E0B" strokeWidth="1.8" />
-                    <line x1="0" y1="-38" x2="0" y2="-28" stroke="#F59E0B" strokeWidth="1.8" />
-                    <line x1="0" y1="28" x2="0" y2="38" stroke="#F59E0B" strokeWidth="1.8" />
-                  </g>
-                )}
-
-                {/* Selection Outer Ring */}
-                {isSelected && (
-                  <circle
-                    r="31"
-                    fill="none"
-                    stroke="#F8FAFC"
-                    strokeWidth="2"
-                    opacity="0.95"
-                  />
-                )}
-
-                {/* HQ Outer Classification Ring */}
-                {node.isHQ && (
-                  <circle
-                    r="28.5"
-                    fill="none"
-                    stroke={palette.stroke}
-                    strokeWidth="1.1"
-                    strokeDasharray="2 3"
-                    opacity="0.65"
-                  />
-                )}
-
-                {/* Signal Jam Active Ring */}
-                {isJammed && (
-                  <circle
-                    r="29"
+                    r="27"
                     fill="rgba(245, 158, 11, 0.08)"
                     stroke="#F59E0B"
-                    strokeWidth="2.2"
-                    strokeDasharray="3 3"
+                    strokeWidth="1.6"
+                    strokeDasharray="3 4"
+                    opacity="0.85"
                   />
                 )}
 
-                {/* Main Specialization Vector Shape */}
-                <g filter={isVisible || node.owner !== 'neutral' ? palette.glow : undefined}>
-                  {showSpec === 'intel_hub' ? (
-                    <>
-                      <polygon
-                        points={getHexagonPoints(0, 0, 24)}
-                        fill={palette.fill}
-                        stroke={palette.stroke}
-                        strokeWidth={isSelected ? 2.8 : 2.1}
-                      />
-                      <polygon
-                        points={getHexagonPoints(0, 0, 18.5)}
-                        fill="none"
-                        stroke={palette.stroke}
-                        strokeWidth="0.8"
-                        opacity="0.45"
-                      />
-                    </>
-                  ) : showSpec === 'black_site' ? (
-                    <>
-                      <polygon
-                        points={getDiamondPoints(0, 0, 26)}
-                        fill={palette.fill}
-                        stroke={palette.stroke}
-                        strokeWidth={isSelected ? 2.8 : 2.2}
-                      />
-                      <polygon
-                        points={getDiamondPoints(0, 0, 20)}
-                        fill="none"
-                        stroke={palette.stroke}
-                        strokeWidth="0.9"
-                        opacity="0.55"
-                      />
-                    </>
-                  ) : (
+                {/* Last Known Radar Sighting Beacon (for Hunters) */}
+                {isLastRevealed && !isAgentXHere && (
+                  <g pointerEvents="none">
                     <circle
-                      r="21.5"
-                      fill={palette.fill}
-                      stroke={palette.stroke}
-                      strokeWidth={isSelected ? 2.8 : 2}
-                      strokeDasharray={!isVisible ? '3 2' : undefined}
-                      opacity={!isVisible ? 0.78 : 1}
-                    />
-                  )}
-                </g>
-
-                {/* Operative Count or Encrypted Symbol */}
-                <text
-                  x="0"
-                  y="4.5"
-                  textAnchor="middle"
-                  fill={isVisible ? palette.text : '#94A3B8'}
-                  fontSize={isVisible ? '14' : '13'}
-                  fontFamily="IBM Plex Mono, monospace"
-                  fontWeight="700"
-                  pointerEvents="none"
-                >
-                  {isVisible ? opCount : '?'}
-                </text>
-
-                {/* Specialization Tiny Indicator Icon / Code inside bottom of node */}
-                {isVisible && showSpec !== 'safe_house' && (
-                  <text
-                    x="0"
-                    y="15.5"
-                    textAnchor="middle"
-                    fill={palette.stroke}
-                    fontSize="7"
-                    fontFamily="IBM Plex Mono, monospace"
-                    fontWeight="700"
-                    pointerEvents="none"
-                  >
-                    {showSpec === 'intel_hub' ? '2X' : '1.5X'}
-                  </text>
-                )}
-
-                {/* Double Agent Covert Marker (Visible ONLY to the planting player) */}
-                {isCompromisedVisible && (
-                  <g transform="translate(22, -20)" pointerEvents="none">
-                    <rect
-                      x="-9"
-                      y="-7"
-                      width="18"
-                      height="13"
-                      rx="2"
-                      fill="#1C1917"
-                      stroke="#F59E0B"
-                      strokeWidth="1.2"
+                      r="25"
+                      fill="rgba(244, 63, 94, 0.1)"
+                      stroke="#F43F5E"
+                      strokeWidth="1.8"
+                      strokeDasharray="4 3"
                     />
                     <text
                       x="0"
-                      y="2.5"
+                      y="-29"
                       textAnchor="middle"
-                      fill="#FCD34D"
-                      fontSize="8"
+                      fill="#FDA4AF"
+                      fontSize="8.5"
                       fontFamily="IBM Plex Mono, monospace"
                       fontWeight="700"
                     >
-                      DA
+                      SEEN T{state.lastRevealedTurn}
                     </text>
                   </g>
                 )}
 
-                {/* Jammed Countdown Tag */}
-                {isJammed && (
-                  <g transform="translate(0, -33)" pointerEvents="none">
-                    <rect
-                      x="-25"
-                      y="-7.5"
-                      width="50"
-                      height="13"
-                      rx="2"
-                      fill="#1C1308"
-                      stroke="#F59E0B"
-                      strokeWidth="1"
+                {/* Legal Move Target Ring */}
+                {legalTransit && (
+                  <circle
+                    r="23"
+                    fill="rgba(34, 211, 238, 0.08)"
+                    stroke={legalRingColor}
+                    strokeWidth="2.2"
+                    strokeDasharray="4 3"
+                  />
+                )}
+
+                {/* Base City Node Circle */}
+                <circle
+                  r={city.isHub ? 14.5 : 11.5}
+                  fill="#0D131D"
+                  stroke={
+                    legalTransit
+                      ? legalRingColor
+                      : city.isHub
+                        ? '#94A3B8'
+                        : '#475569'
+                  }
+                  strokeWidth={city.isHub ? 2 : 1.5}
+                />
+                {city.isHub && !hunterHere && !isAgentXHere && (
+                  <circle r="4" fill="#22D3EE" opacity="0.6" />
+                )}
+
+                {/* Hunter Piece (Glowing Cyan Diamond with A / B / C) */}
+                {hunterHere && (
+                  <g filter="url(#glow-cyan)">
+                    {isSelectedHunterHere && (
+                      <circle
+                        r="24"
+                        fill="none"
+                        stroke="#F8FAFC"
+                        strokeWidth="2"
+                      />
+                    )}
+                    <polygon
+                      points={getDiamondPoints(0, 0, 19)}
+                      fill={hunterHere.movedThisTurn ? '#0A2530' : '#083344'}
+                      stroke={hunterHere.movedThisTurn ? '#38BDF8' : '#22D3EE'}
+                      strokeWidth={isSelectedHunterHere ? 2.6 : 2}
+                      opacity={hunterHere.movedThisTurn ? 0.72 : 1}
                     />
                     <text
                       x="0"
-                      y="2"
+                      y="4.5"
                       textAnchor="middle"
-                      fill="#FBBF24"
-                      fontSize="8"
+                      fill="#ECFEFF"
+                      fontSize="13"
                       fontFamily="IBM Plex Mono, monospace"
                       fontWeight="700"
+                      pointerEvents="none"
                     >
-                      JAM {jamSecondsLeft}S
+                      {hunterHere.code}
+                    </text>
+                  </g>
+                )}
+
+                {/* Agent X Piece (Glowing Crimson Hexagon with X — visible to Agent X or at Game Over) */}
+                {isAgentXHere && (
+                  <g
+                    transform={hunterHere ? 'translate(14, -14)' : undefined}
+                    filter="url(#glow-crimson)"
+                  >
+                    {viewerRole === 'agent_x' && state.activeTurn === 'agent_x' && (
+                      <circle
+                        r="24"
+                        fill="none"
+                        stroke="#F8FAFC"
+                        strokeWidth="2"
+                      />
+                    )}
+                    <polygon
+                      points={getHexagonPoints(0, 0, 19)}
+                      fill="#3F0A17"
+                      stroke="#F43F5E"
+                      strokeWidth="2.4"
+                    />
+                    <text
+                      x="0"
+                      y="4.5"
+                      textAnchor="middle"
+                      fill="#FFF1F2"
+                      fontSize="13"
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontWeight="700"
+                      pointerEvents="none"
+                    >
+                      X
                     </text>
                   </g>
                 )}
 
                 {/* City Name Label */}
-                <g transform="translate(0, 35)" pointerEvents="none">
-                  <text
-                    x="0"
-                    y="0"
-                    textAnchor="middle"
-                    fill={
-                      node.owner === 'cyan'
-                        ? '#A5F3FC'
-                        : node.owner === 'crimson'
-                          ? '#FECDD3'
+                <text
+                  x="0"
+                  y="31"
+                  textAnchor="middle"
+                  fill={
+                    hunterHere
+                      ? '#A5F3FC'
+                      : isAgentXHere
+                        ? '#FECDD3'
+                        : legalTransit
+                          ? '#F8FAFC'
                           : '#94A3B8'
-                    }
-                    fontSize="10.5"
-                    fontFamily="IBM Plex Mono, monospace"
-                    fontWeight="600"
-                    letterSpacing="0.06em"
-                  >
-                    {node.name}
-                  </text>
-                  {!isVisible && (
-                    <text
-                      x="0"
-                      y="11"
-                      textAnchor="middle"
-                      fill="#64748B"
-                      fontSize="8"
-                      fontFamily="IBM Plex Mono, monospace"
-                      letterSpacing="0.08em"
-                    >
-                      ENCRYPTED
-                    </text>
-                  )}
-                  {isVisible && node.isHQ && (
-                    <text
-                      x="0"
-                      y="11"
-                      textAnchor="middle"
-                      fill={palette.stroke}
-                      fontSize="8"
-                      fontFamily="IBM Plex Mono, monospace"
-                      fontWeight="700"
-                      letterSpacing="0.1em"
-                    >
-                      HQ
-                    </text>
-                  )}
-                </g>
+                  }
+                  fontSize="10"
+                  fontFamily="IBM Plex Mono, monospace"
+                  fontWeight={hunterHere || isAgentXHere || legalTransit ? '700' : '600'}
+                  letterSpacing="0.06em"
+                  pointerEvents="none"
+                >
+                  {city.name}
+                </text>
               </g>
             );
           })}
+        </g>
+
+        {/* Compact Map Transit Key (Bottom-Left of SVG) */}
+        <g transform="translate(18, 578)" pointerEvents="none">
+          <rect
+            x="0"
+            y="0"
+            width="282"
+            height="28"
+            rx="3"
+            fill="rgba(11, 16, 23, 0.9)"
+            stroke="rgba(51, 65, 85, 0.8)"
+            strokeWidth="1"
+          />
+          {/* Road */}
+          <line x1="12" y1="14" x2="34" y2="14" stroke="#94A3B8" strokeWidth="2" strokeDasharray="2 4" />
+          <text x="40" y="17.5" fill="#CBD5E1" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+            ROAD
+          </text>
+          {/* Rail */}
+          <line x1="94" y1="14" x2="118" y2="14" stroke="#F59E0B" strokeWidth="2.2" strokeDasharray="6 4" />
+          <text x="124" y="17.5" fill="#FDE68A" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+            RAIL
+          </text>
+          {/* Flight */}
+          <line x1="176" y1="14" x2="202" y2="14" stroke="#22D3EE" strokeWidth="2.2" strokeDasharray="9 4" />
+          <text x="208" y="17.5" fill="#A5F3FC" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+            FLIGHT
+          </text>
         </g>
       </svg>
     </div>

@@ -3,18 +3,22 @@ import { soundEngine } from './audio/soundEngine';
 import { HelpModal } from './components/HelpModal';
 import { LobbyScreen } from './components/LobbyScreen';
 import { WarRoom } from './components/WarRoom';
-import { computeAiAction } from './game/ai';
-import { applyAction, getOpponent, SoundCue, stepGameState } from './game/engine';
-import { createInitialGameState, generateRandomSeed } from './game/mapGenerator';
+import { computeAgentXAiAction, computeHunterAiAction } from './game/ai';
+import {
+  applyPlayerAction,
+  getLegalAgentXMoves,
+  getLegalHunterMoves,
+  SoundCue,
+} from './game/engine';
+import { createAgentXGameState, generateRandomSeed } from './game/mapGenerator';
 import { checkTutorialStepSatisfied, TUTORIAL_STEPS } from './game/tutorial';
 import {
+  AgentXGameState,
   ChatMessage,
-  CovertOpType,
-  DispatchRatio,
-  GameAction,
   GameMode,
-  GameState,
-  PlayerId,
+  HunterUnit,
+  PlayerAction,
+  RoleId,
 } from './game/types';
 import {
   NetworkStatus,
@@ -22,7 +26,14 @@ import {
   PeerPacket,
 } from './network/peerManager';
 
-const DEFAULT_CODENAMES = ['FALCON', 'SPECTRE', 'VIPER', 'CARDINAL', 'KESTREL', 'ORACLE'];
+const DEFAULT_CODENAMES = [
+  'FALCON',
+  'SPECTRE',
+  'VIPER',
+  'CARDINAL',
+  'KESTREL',
+  'ORACLE',
+];
 
 function loadInitialCodename(): string {
   try {
@@ -39,38 +50,39 @@ function formatChatTime(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function otherRole(role: RoleId): RoleId {
+  return role === 'hunters' ? 'agent_x' : 'hunters';
+}
+
 function playSoundCues(
-  cues: Array<{ cue: SoundCue; forPlayer?: PlayerId | 'all' }>,
-  viewer: PlayerId
+  cues: Array<{ cue: SoundCue; forRole?: RoleId | 'all' }>,
+  viewerRole: RoleId
 ) {
   for (const item of cues) {
-    if (item.forPlayer && item.forPlayer !== 'all' && item.forPlayer !== viewer) {
+    if (item.forRole && item.forRole !== 'all' && item.forRole !== viewerRole) {
       continue;
     }
     switch (item.cue) {
-      case 'dispatch':
+      case 'move':
         soundEngine.playDispatch();
+        break;
+      case 'reveal':
+        soundEngine.playCapture();
+        break;
+      case 'blackout':
+        soundEngine.playSignalJam();
+        break;
+      case 'double_move':
+        soundEngine.playDefection();
+        break;
+      case 'scan_hit':
+        soundEngine.playSweep();
+        break;
+      case 'scan_clear':
+        soundEngine.playSelect();
         break;
       case 'capture':
         soundEngine.playCapture();
-        break;
-      case 'clash':
-        soundEngine.playClash();
-        break;
-      case 'upgrade':
-        soundEngine.playUpgrade();
-        break;
-      case 'sweep':
-        soundEngine.playSweep();
-        break;
-      case 'jam':
-        soundEngine.playSignalJam();
-        break;
-      case 'defection':
-        soundEngine.playDefection();
-        break;
-      case 'double_agent_plant':
-        soundEngine.playCovertPlant();
         break;
       case 'victory':
         soundEngine.playVictory();
@@ -84,7 +96,8 @@ function playSoundCues(
 
 export default function App() {
   const [screen, setScreen] = useState<'lobby' | 'game'>('lobby');
-  const [mode, setMode] = useState<GameMode>('solo');
+  const [mode, setMode] = useState<GameMode>('solo_hunters');
+  const [hostRole, setHostRole] = useState<RoleId>('hunters');
   const [codename, setCodename] = useState<string>(loadInitialCodename);
   const [muted, setMuted] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -94,59 +107,54 @@ export default function App() {
   const [networkDetail, setNetworkDetail] = useState('');
   const [roomCode, setRoomCode] = useState('');
 
-  // Match & UI state
-  const [gameState, setGameState] = useState<GameState | null>(null);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [dispatchRatio, setDispatchRatio] = useState<DispatchRatio>(0.5);
-  const [armedOp, setArmedOp] = useState<Exclude<CovertOpType, 'sweep'> | null>(null);
+  // Match & War Room UI state
+  const [gameState, setGameState] = useState<AgentXGameState | null>(null);
+  const [selectedHunterId, setSelectedHunterId] =
+    useState<HunterUnit['id'] | null>('alpha');
+  const [blackoutArmed, setBlackoutArmed] = useState(false);
+  const [doubleMoveArmed, setDoubleMoveArmed] = useState(false);
+  const [showPossibleZones, setShowPossibleZones] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
 
-  // Interactive tutorial state
+  // Interactive Tutorial state
   const [tutorialIndex, setTutorialIndex] = useState<number | null>(null);
   const [tutorialStepCompleted, setTutorialStepCompleted] = useState(false);
-  const [tutorialToggledStrength, setTutorialToggledStrength] = useState(false);
-  const tutorialBonusGrantedRef = useRef<Set<string>>(new Set());
+  const [toggledZonesInTutorial, setToggledZonesInTutorial] = useState(false);
 
-  // Mutable refs for authoritative simulation & PeerJS callbacks
+  // Refs for PeerJS callbacks & AI timers
   const peerRef = useRef<PeerNetworkManager | null>(null);
-  const stateRef = useRef<GameState | null>(null);
+  const stateRef = useRef<AgentXGameState | null>(null);
   const screenRef = useRef<'lobby' | 'game'>(screen);
   const modeRef = useRef<GameMode>(mode);
+  const hostRoleRef = useRef<RoleId>(hostRole);
   const codenameRef = useRef<string>(codename);
   const sidebarOpenRef = useRef<boolean>(sidebarOpen);
-  const helpOpenRef = useRef<boolean>(helpOpen);
-  const tutorialPausedRef = useRef<boolean>(false);
-  const tutorialActiveRef = useRef<boolean>(false);
   const lastGuestSeqRef = useRef<number>(0);
-  const lastGuestFinishedRef = useRef<boolean>(false);
+
+  stateRef.current = gameState;
+  screenRef.current = screen;
+  modeRef.current = mode;
+  hostRoleRef.current = hostRole;
+  codenameRef.current = codename;
+  sidebarOpenRef.current = sidebarOpen;
+
+  const viewerRole: RoleId =
+    mode === 'solo_agent_x'
+      ? 'agent_x'
+      : mode === 'multiplayer_host'
+        ? hostRole
+        : mode === 'multiplayer_guest'
+          ? otherRole(hostRole)
+          : 'hunters';
 
   const activeTutorialStep =
     mode === 'tutorial' && tutorialIndex !== null
       ? TUTORIAL_STEPS[tutorialIndex] || null
       : null;
-
-  const tutorialClockPaused =
-    mode === 'tutorial' &&
-    activeTutorialStep !== null &&
-    (!activeTutorialStep.allowSimulationTick ||
-      tutorialStepCompleted ||
-      (activeTutorialStep.id === 'dispatch_capture' &&
-        (gameState?.squads.length ?? 0) === 0));
-
-  stateRef.current = gameState;
-  screenRef.current = screen;
-  modeRef.current = mode;
-  codenameRef.current = codename;
-  sidebarOpenRef.current = sidebarOpen;
-  helpOpenRef.current = helpOpen;
-  tutorialPausedRef.current = tutorialClockPaused;
-  tutorialActiveRef.current = activeTutorialStep !== null;
-
-  const localPlayer: PlayerId = mode === 'multiplayer_guest' ? 'crimson' : 'cyan';
 
   const handleCodenameChange = (next: string) => {
     setCodename(next);
@@ -181,7 +189,27 @@ export default function App() {
     []
   );
 
-  // Initialize PeerNetworkManager once
+  // Auto-select the next unmoved Hunter whenever Hunters' turn updates
+  useEffect(() => {
+    if (!gameState || gameState.status !== 'playing') return;
+    if (viewerRole !== 'hunters' || gameState.activeTurn !== 'hunters') return;
+
+    const currentSelected = gameState.hunters.find(
+      (h) => h.id === selectedHunterId
+    );
+    if (
+      !currentSelected ||
+      currentSelected.movedThisTurn ||
+      getLegalHunterMoves(gameState, currentSelected.id).length === 0
+    ) {
+      const nextAvailable = gameState.hunters.find(
+        (h) => !h.movedThisTurn && getLegalHunterMoves(gameState, h.id).length > 0
+      );
+      setSelectedHunterId(nextAvailable ? nextAvailable.id : null);
+    }
+  }, [gameState, viewerRole, selectedHunterId]);
+
+  // PeerJS network manager setup
   const ensurePeerManager = useCallback(() => {
     if (peerRef.current) return peerRef.current;
 
@@ -196,41 +224,46 @@ export default function App() {
         if (role === 'guest') {
           manager.send({ type: 'HELLO', codename: myName });
         } else if (role === 'host') {
-          // If a match is already in progress (guest reconnected), immediately resend snapshot
           if (stateRef.current && modeRef.current === 'multiplayer_host') {
             manager.send({
               type: 'STATE_SNAPSHOT',
               state: stateRef.current,
+              hostRole: hostRoleRef.current,
             });
           }
         }
       },
       onPeerDisconnected: () => {
-        // Status updated via onStatusChange; keep match intact so player can Reconnect
+        // Reconnect UI appears automatically
       },
       onPacket: (packet: PeerPacket) => {
         const role = manager.getRole();
 
         if (packet.type === 'HELLO' && role === 'host') {
-          // If match already running (reconnecting guest), push full state immediately
           if (stateRef.current && modeRef.current === 'multiplayer_host') {
             manager.send({
               type: 'STATE_SNAPSHOT',
               state: stateRef.current,
+              hostRole: hostRoleRef.current,
             });
             return;
           }
 
-          // Start fresh multiplayer match as Host
           const seed = generateRandomSeed();
-          const hostName = codenameRef.current.trim() || 'CYAN-HOST';
-          const guestName = packet.codename.trim() || 'CRIMSON-GUEST';
-          const initial = createInitialGameState(seed, hostName, guestName);
+          const chosenHostRole = hostRoleRef.current;
+          const hostName = codenameRef.current.trim() || 'HOST';
+          const guestName = packet.codename.trim() || 'GUEST';
+          const huntersName =
+            chosenHostRole === 'hunters' ? hostName : guestName;
+          const agentXName =
+            chosenHostRole === 'agent_x' ? hostName : guestName;
 
+          const initial = createAgentXGameState(seed, huntersName, agentXName);
           setMode('multiplayer_host');
           setTutorialIndex(null);
-          setSelectedNodeId(null);
-          setArmedOp(null);
+          setBlackoutArmed(false);
+          setDoubleMoveArmed(false);
+          setShowPossibleZones(false);
           setMessages([]);
           setUnreadChatCount(0);
           setGameState(initial);
@@ -241,25 +274,32 @@ export default function App() {
           manager.send({
             type: 'START_MATCH',
             seed,
-            hostCodename: hostName,
-            guestCodename: guestName,
+            hostRole: chosenHostRole,
+            huntersCodename: huntersName,
+            agentXCodename: agentXName,
           });
-          manager.send({ type: 'STATE_SNAPSHOT', state: initial });
+          manager.send({
+            type: 'STATE_SNAPSHOT',
+            state: initial,
+            hostRole: chosenHostRole,
+          });
           return;
         }
 
         if (packet.type === 'START_MATCH' && role === 'guest') {
-          const initial = createInitialGameState(
+          const initial = createAgentXGameState(
             packet.seed,
-            packet.hostCodename,
-            packet.guestCodename
+            packet.huntersCodename,
+            packet.agentXCodename
           );
           lastGuestSeqRef.current = initial.nextSeq;
-          lastGuestFinishedRef.current = false;
+          setHostRole(packet.hostRole);
+          hostRoleRef.current = packet.hostRole;
           setMode('multiplayer_guest');
           setTutorialIndex(null);
-          setSelectedNodeId(null);
-          setArmedOp(null);
+          setBlackoutArmed(false);
+          setDoubleMoveArmed(false);
+          setShowPossibleZones(false);
           setMessages([]);
           setUnreadChatCount(0);
           setGameState(initial);
@@ -271,13 +311,22 @@ export default function App() {
 
         if (packet.type === 'REMATCH' && role === 'guest') {
           const prev = stateRef.current;
-          const hostName = prev?.codenames.cyan || 'CYAN';
-          const guestName = prev?.codenames.crimson || codenameRef.current || 'CRIMSON';
-          const fresh = createInitialGameState(packet.seed, hostName, guestName);
+          const huntersName = prev?.codenames.hunters || 'HUNTERS';
+          const agentXName = prev?.codenames.agent_x || 'AGENT-X';
+          const swapped = packet.hostRole !== hostRoleRef.current;
+          const nextHuntersName = swapped ? agentXName : huntersName;
+          const nextAgentXName = swapped ? huntersName : agentXName;
+
+          const fresh = createAgentXGameState(
+            packet.seed,
+            nextHuntersName,
+            nextAgentXName
+          );
           lastGuestSeqRef.current = fresh.nextSeq;
-          lastGuestFinishedRef.current = false;
-          setSelectedNodeId(null);
-          setArmedOp(null);
+          setHostRole(packet.hostRole);
+          hostRoleRef.current = packet.hostRole;
+          setBlackoutArmed(false);
+          setDoubleMoveArmed(false);
           setGameState(fresh);
           stateRef.current = fresh;
           soundEngine.playSelect();
@@ -286,30 +335,25 @@ export default function App() {
 
         if (packet.type === 'STATE_SNAPSHOT' && role === 'guest') {
           const incoming = packet.state;
-          // Trigger synthesized audio cues on guest for new effects/alerts
-          const prevSeq = lastGuestSeqRef.current;
-          if (incoming.nextSeq > prevSeq) {
-            for (const fx of incoming.effects) {
-              const num = Number(fx.id.split('-')[1] || 0);
-              if (num >= prevSeq) {
-                if (fx.type === 'capture') soundEngine.playCapture();
-                else if (fx.type === 'jam') soundEngine.playSignalJam();
-                else if (fx.type === 'defection') soundEngine.playDefection();
-                else if (fx.type === 'clash') soundEngine.playClash();
-                else if (fx.type === 'sweep' && fx.owner === 'crimson')
-                  soundEngine.playSweep();
+          const guestRole = otherRole(packet.hostRole);
+          setHostRole(packet.hostRole);
+          hostRoleRef.current = packet.hostRole;
+
+          if (incoming.nextSeq > lastGuestSeqRef.current) {
+            if (incoming.status === 'finished' && incoming.outcome) {
+              if (incoming.outcome.winner === guestRole) {
+                soundEngine.playVictory();
+              } else {
+                soundEngine.playDefeat();
               }
+            } else if (incoming.pulses.some((p) => p.type === 'reveal')) {
+              soundEngine.playCapture();
+            } else if (incoming.pulses.some((p) => p.type === 'scan')) {
+              soundEngine.playSweep();
+            } else {
+              soundEngine.playDispatch();
             }
             lastGuestSeqRef.current = incoming.nextSeq;
-          }
-
-          if (incoming.status === 'finished' && !lastGuestFinishedRef.current) {
-            lastGuestFinishedRef.current = true;
-            if (incoming.victory?.winner === 'crimson') {
-              soundEngine.playVictory();
-            } else if (incoming.victory?.winner === 'cyan') {
-              soundEngine.playDefeat();
-            }
           }
 
           setGameState(incoming);
@@ -324,12 +368,17 @@ export default function App() {
         if (packet.type === 'ACTION_INTENT' && role === 'host') {
           const current = stateRef.current;
           if (!current) return;
-          const result = applyAction(current, 'crimson', packet.action);
+          const guestRole = otherRole(hostRoleRef.current);
+          const result = applyPlayerAction(current, guestRole, packet.action);
           if (result.state !== current) {
             stateRef.current = result.state;
             setGameState(result.state);
-            playSoundCues(result.cues, 'cyan');
-            manager.send({ type: 'STATE_SNAPSHOT', state: result.state });
+            playSoundCues(result.cues, hostRoleRef.current);
+            manager.send({
+              type: 'STATE_SNAPSHOT',
+              state: result.state,
+              hostRole: hostRoleRef.current,
+            });
           }
           return;
         }
@@ -344,144 +393,55 @@ export default function App() {
     return manager;
   }, [appendChatMessage]);
 
-  // Cleanup PeerJS on unmount
   useEffect(() => {
     return () => {
       peerRef.current?.cleanup();
     };
   }, []);
 
-  // Authoritative simulation loop (Host, Solo AI, and Tutorial)
+  // Solo / Tutorial AI Turn Runner (calm, readable 700ms cadence per AI step)
   useEffect(() => {
-    if (screen !== 'game') return;
-    if (mode === 'multiplayer_guest') return;
+    if (screen !== 'game' || !gameState || gameState.status !== 'playing') {
+      return;
+    }
 
-    let rafId = 0;
-    let lastTime = performance.now();
-    let lastBroadcastAt = 0;
-    let aiCooldownMs = 1300;
+    const isAiTurn =
+      (mode === 'solo_hunters' && gameState.activeTurn === 'agent_x') ||
+      (mode === 'tutorial' && gameState.activeTurn === 'agent_x') ||
+      (mode === 'solo_agent_x' && gameState.activeTurn === 'hunters');
 
-    const tick = (now: number) => {
-      const dt = Math.min(now - lastTime, 120);
-      lastTime = now;
+    if (!isAiTurn) return;
 
+    const timer = window.setTimeout(() => {
       const current = stateRef.current;
-      const shouldPause =
-        (helpOpenRef.current && (mode === 'solo' || mode === 'tutorial')) ||
-        (mode === 'tutorial' && tutorialPausedRef.current);
+      if (!current || current.status !== 'playing') return;
 
-      if (current && current.status === 'playing' && !shouldPause) {
-        const stepped = stepGameState(current, dt);
-        let nextState = stepped.state;
-        const allCues = [...stepped.cues];
+      const aiRole: RoleId = current.activeTurn;
+      const aiAction =
+        aiRole === 'agent_x'
+          ? computeAgentXAiAction(current, mode === 'tutorial')
+          : computeHunterAiAction(current);
 
-        // Smart AI decision loop in Solo mode (and in Tutorial ONLY after user finishes & enters Free Practice)
-        const runAi =
-          mode === 'solo' || (mode === 'tutorial' && !tutorialActiveRef.current);
-        if (runAi && nextState.status === 'playing') {
-          aiCooldownMs -= dt;
-          if (aiCooldownMs <= 0) {
-            aiCooldownMs = mode === 'tutorial' ? 3800 : 1200;
-            const aiAction = computeAiAction(
-              nextState,
-              'crimson',
-              mode === 'tutorial' ? 'tutorial_passive' : 'standard'
-            );
-            if (aiAction) {
-              const aiRes = applyAction(nextState, 'crimson', aiAction);
-              nextState = aiRes.state;
-              allCues.push(...aiRes.cues);
-            }
-          }
-        }
-
-        stateRef.current = nextState;
-        setGameState(nextState);
-        if (allCues.length > 0) {
-          playSoundCues(allCues, 'cyan');
-        }
-
-        // Broadcast authoritative state snapshot to Guest at ~20Hz (and immediately on match end)
-        if (
-          mode === 'multiplayer_host' &&
-          peerRef.current?.isOpen() &&
-          (now - lastBroadcastAt >= 50 || nextState.status === 'finished')
-        ) {
-          lastBroadcastAt = now;
-          peerRef.current.send({ type: 'STATE_SNAPSHOT', state: nextState });
-        }
+      if (!aiAction) return;
+      const res = applyPlayerAction(current, aiRole, aiAction);
+      if (res.state !== current) {
+        stateRef.current = res.state;
+        setGameState(res.state);
+        playSoundCues(res.cues, viewerRole);
       }
+    }, 680);
 
-      rafId = window.requestAnimationFrame(tick);
-    };
+    return () => window.clearTimeout(timer);
+  }, [screen, mode, gameState, viewerRole]);
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [screen, mode]);
-
-  // Interactive Tutorial progression watcher (never auto-skips—marks step complete & waits for Next Step)
+  // Self-Paced Tutorial Step Completion Watcher
   useEffect(() => {
     if (mode !== 'tutorial' || tutorialIndex === null || !gameState) return;
     const step = TUTORIAL_STEPS[tutorialIndex];
-    if (!step) return;
-
-    // Ensure learner has enough Intel to practice Upgrade, Sweep, and Offensive Covert Ops
-    if (
-      step.id === 'upgrade' &&
-      !tutorialBonusGrantedRef.current.has('upgrade')
-    ) {
-      tutorialBonusGrantedRef.current.add('upgrade');
-      const boosted: GameState = {
-        ...gameState,
-        intel: {
-          ...gameState.intel,
-          cyan: Math.max(gameState.intel.cyan, 20),
-        },
-      };
-      stateRef.current = boosted;
-      setGameState(boosted);
-      return;
-    }
-
-    if (step.id === 'sweep' && !tutorialBonusGrantedRef.current.has('sweep')) {
-      tutorialBonusGrantedRef.current.add('sweep');
-      const boosted: GameState = {
-        ...gameState,
-        intel: {
-          ...gameState.intel,
-          cyan: Math.max(gameState.intel.cyan, 15),
-        },
-      };
-      stateRef.current = boosted;
-      setGameState(boosted);
-      return;
-    }
+    if (!step || !step.actionRequired || tutorialStepCompleted) return;
 
     if (
-      step.id === 'offensive_ops' &&
-      !tutorialBonusGrantedRef.current.has('offensive_ops')
-    ) {
-      tutorialBonusGrantedRef.current.add('offensive_ops');
-      const boosted: GameState = {
-        ...gameState,
-        intel: {
-          ...gameState.intel,
-          cyan: Math.max(gameState.intel.cyan, 30),
-        },
-      };
-      stateRef.current = boosted;
-      setGameState(boosted);
-      return;
-    }
-
-    if (
-      step.actionRequired &&
-      !tutorialStepCompleted &&
-      checkTutorialStepSatisfied(tutorialIndex, {
-        state: gameState,
-        selectedNodeId,
-        hasToggledStrength: tutorialToggledStrength,
-      })
+      checkTutorialStepSatisfied(tutorialIndex, gameState, toggledZonesInTutorial)
     ) {
       soundEngine.playUpgrade();
       setTutorialStepCompleted(true);
@@ -490,68 +450,53 @@ export default function App() {
     mode,
     tutorialIndex,
     tutorialStepCompleted,
-    tutorialToggledStrength,
+    toggledZonesInTutorial,
     gameState,
-    selectedNodeId,
   ]);
 
-  // Keyboard shortcuts (1/2/3 dispatch strength, Escape cancels)
-  useEffect(() => {
-    if (screen !== 'game') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
-        return;
-      }
-      if (e.key === '1') setDispatchRatio(0.25);
-      else if (e.key === '2') setDispatchRatio(0.5);
-      else if (e.key === '3') setDispatchRatio(1);
-      else if (e.key === 'Escape') {
-        setArmedOp(null);
-        setSelectedNodeId(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screen]);
-
-  // Dispatch a player action (locally on Host/Solo/Tutorial, or over PeerJS intent on Guest)
+  // Submit local player action
   const submitAction = useCallback(
-    (action: GameAction) => {
+    (action: PlayerAction) => {
       if (modeRef.current === 'multiplayer_guest') {
-        if (action.type === 'DISPATCH') soundEngine.playDispatch();
-        if (action.type === 'UPGRADE') soundEngine.playUpgrade();
-        if (action.type === 'DOUBLE_AGENT') soundEngine.playCovertPlant();
-        if (action.type === 'SWEEP') soundEngine.playSweep();
+        soundEngine.playDispatch();
         peerRef.current?.send({ type: 'ACTION_INTENT', action });
         return;
       }
 
       const current = stateRef.current;
       if (!current) return;
-      const res = applyAction(current, 'cyan', action);
+      const activeRole =
+        modeRef.current === 'solo_agent_x'
+          ? 'agent_x'
+          : modeRef.current === 'multiplayer_host'
+            ? hostRoleRef.current
+            : 'hunters';
+
+      const res = applyPlayerAction(current, activeRole, action);
       if (res.state !== current) {
         stateRef.current = res.state;
         setGameState(res.state);
-        playSoundCues(res.cues, 'cyan');
+        playSoundCues(res.cues, activeRole);
         if (modeRef.current === 'multiplayer_host') {
-          peerRef.current?.send({ type: 'STATE_SNAPSHOT', state: res.state });
+          peerRef.current?.send({
+            type: 'STATE_SNAPSHOT',
+            state: res.state,
+            hostRole: hostRoleRef.current,
+          });
         }
       }
     },
     []
   );
 
-  // Lobby Actions
+  // Lobby Handlers
   const handleCreateNetwork = async () => {
     const manager = ensurePeerManager();
     try {
       const code = await manager.hostRoom();
       setRoomCode(code);
     } catch {
-      // Error surfaced via networkStatus/networkDetail
+      // handled in networkStatus
     }
   };
 
@@ -568,22 +513,29 @@ export default function App() {
     try {
       await manager.joinRoom(code);
     } catch {
-      // Error surfaced via networkStatus/networkDetail
+      // handled in networkStatus
     }
   };
 
-  const handleStartSolo = () => {
+  const handleStartSolo = (role: RoleId) => {
     peerRef.current?.cleanup();
     setNetworkStatus('idle');
     setNetworkDetail('');
     setRoomCode('');
     const seed = generateRandomSeed();
     const myName = codename.trim() || 'FALCON';
-    const initial = createInitialGameState(seed, myName, 'AI-DIRECTOR');
-    setMode('solo');
+    const initial =
+      role === 'hunters'
+        ? createAgentXGameState(seed, myName, 'AI-AGENT-X')
+        : createAgentXGameState(seed, 'AI-HUNTERS', myName);
+
+    setMode(role === 'hunters' ? 'solo_hunters' : 'solo_agent_x');
     setTutorialIndex(null);
-    setSelectedNodeId(null);
-    setArmedOp(null);
+    setTutorialStepCompleted(false);
+    setBlackoutArmed(false);
+    setDoubleMoveArmed(false);
+    setShowPossibleZones(false);
+    setSelectedHunterId('alpha');
     setMessages([]);
     setUnreadChatCount(0);
     setGameState(initial);
@@ -597,18 +549,18 @@ export default function App() {
     setNetworkStatus('idle');
     setNetworkDetail('');
     setRoomCode('');
-    tutorialBonusGrantedRef.current.clear();
     const myName = codename.trim() || 'TRAINEE';
-    const initial = createInitialGameState(196201, myName, 'SIM-TARGET', {
+    const initial = createAgentXGameState(196209, myName, 'SIM-AGENT-X', {
       tutorialMode: true,
     });
     setMode('tutorial');
     setTutorialIndex(0);
     setTutorialStepCompleted(false);
-    setTutorialToggledStrength(false);
-    setDispatchRatio(0.5);
-    setSelectedNodeId(null);
-    setArmedOp(null);
+    setToggledZonesInTutorial(false);
+    setBlackoutArmed(false);
+    setDoubleMoveArmed(false);
+    setShowPossibleZones(false);
+    setSelectedHunterId('alpha');
     setMessages([]);
     setUnreadChatCount(0);
     setGameState(initial);
@@ -617,96 +569,66 @@ export default function App() {
     soundEngine.playSelect();
   };
 
-  const handleSelectRatio = (ratio: DispatchRatio) => {
-    setDispatchRatio(ratio);
-    soundEngine.playSelect();
-    if (mode === 'tutorial' && activeTutorialStep?.id === 'strength') {
-      setTutorialToggledStrength(true);
-    }
-  };
-
-  const handleTutorialContinue = () => {
-    setTutorialStepCompleted(false);
-    setTutorialIndex((idx) =>
-      idx !== null && idx + 1 < TUTORIAL_STEPS.length ? idx + 1 : idx
-    );
-  };
-
-  const handleTutorialBack = () => {
-    setTutorialStepCompleted(false);
-    setTutorialIndex((idx) => (idx !== null && idx > 0 ? idx - 1 : idx));
-  };
-
   // Map Tap Handler
-  const handleNodeTap = (nodeId: string) => {
+  const handleCityTap = (cityId: string) => {
     const current = stateRef.current;
     if (!current || current.status !== 'playing') return;
-    const tapped = current.nodes[nodeId];
-    if (!tapped) return;
+    if (current.activeTurn !== viewerRole) return;
 
-    const enemy = getOpponent(localPlayer);
+    if (viewerRole === 'agent_x') {
+      const legal = getLegalAgentXMoves(current);
+      const target = legal.find((m) => m.cityId === cityId);
+      if (!target) return;
 
-    // 1. If a Covert Op (Signal Jam / Double Agent) is armed, target enemy city
-    if (armedOp) {
-      if (tapped.owner === enemy) {
-        if (armedOp === 'signal_jam') {
-          submitAction({ type: 'SIGNAL_JAM', targetId: nodeId });
-        } else if (armedOp === 'double_agent') {
-          submitAction({ type: 'DOUBLE_AGENT', targetId: nodeId });
-        }
-        setArmedOp(null);
-      } else {
-        setArmedOp(null);
-      }
+      submitAction({
+        type: 'AGENT_X_MOVE',
+        toCityId: cityId,
+        transit: target.transit,
+        useBlackout: blackoutArmed,
+        startDoubleMove: doubleMoveArmed,
+      });
+      setBlackoutArmed(false);
+      setDoubleMoveArmed(false);
       return;
     }
 
-    // 2. If a friendly node is already selected:
-    if (selectedNodeId) {
-      if (selectedNodeId === nodeId) {
-        setSelectedNodeId(null);
-        return;
-      }
-
-      const selectedNode = current.nodes[selectedNodeId];
-      const neighbors = current.adjacency[selectedNodeId] || [];
-
-      if (
-        selectedNode &&
-        selectedNode.owner === localPlayer &&
-        neighbors.includes(nodeId)
-      ) {
-        // Dispatch operatives to connected neighbor!
-        submitAction({
-          type: 'DISPATCH',
-          fromId: selectedNodeId,
-          toId: nodeId,
-          ratio: dispatchRatio,
-        });
-        setSelectedNodeId(null);
-        return;
-      }
-    }
-
-    // 3. Otherwise select friendly city node
-    if (tapped.owner === localPlayer) {
-      setSelectedNodeId(nodeId);
+    // Viewer is Hunters:
+    // 1. If tapping an unmoved Hunter's city, switch selection to that Hunter
+    const hunterAtCity = current.hunters.find((h) => h.cityId === cityId);
+    if (hunterAtCity && !hunterAtCity.movedThisTurn) {
+      setSelectedHunterId(hunterAtCity.id);
       soundEngine.playSelect();
-    } else {
-      setSelectedNodeId(null);
+      return;
+    }
+
+    // 2. Otherwise move the currently selected Hunter to tapped city if legal
+    if (selectedHunterId) {
+      const legal = getLegalHunterMoves(current, selectedHunterId);
+      if (legal.some((m) => m.cityId === cityId)) {
+        submitAction({
+          type: 'HUNTER_MOVE',
+          hunterId: selectedHunterId,
+          toCityId: cityId,
+        });
+      }
     }
   };
 
-  const handleUpgradeNode = (
-    cityId: string,
-    specialization: 'intel_hub' | 'black_site'
-  ) => {
-    submitAction({ type: 'UPGRADE', cityId, specialization });
+  const handleSelectHunter = (hunterId: HunterUnit['id']) => {
+    setSelectedHunterId(hunterId);
+    soundEngine.playSelect();
   };
 
-  const handleTriggerSweep = () => {
-    setArmedOp(null);
-    submitAction({ type: 'SWEEP' });
+  const handleTriggerRadarScan = () => {
+    submitAction({ type: 'HUNTER_RADAR_SCAN' });
+  };
+
+  const handleTogglePossibleZones = () => {
+    setShowPossibleZones((prev) => !prev);
+    soundEngine.playSelect();
+    if (mode === 'tutorial' && activeTutorialStep?.id === 'possible_zones') {
+      setToggledZonesInTutorial(true);
+    }
   };
 
   const handleToggleSidebar = () => {
@@ -720,8 +642,8 @@ export default function App() {
   const handleSendChat = (text: string) => {
     const msg: ChatMessage = {
       id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      sender: gameState?.codenames[localPlayer] || codename || 'OPERATIVE',
-      player: localPlayer,
+      sender: gameState?.codenames[viewerRole] || codename || 'OPERATIVE',
+      role: viewerRole,
       text,
       timestamp: formatChatTime(),
     };
@@ -731,42 +653,51 @@ export default function App() {
     }
   };
 
-  const handleRematch = () => {
+  const handleRematch = (swapRoles = false) => {
     const current = stateRef.current;
     if (!current) return;
     const newSeed = generateRandomSeed();
 
     if (mode === 'multiplayer_host') {
-      const fresh = createInitialGameState(
-        newSeed,
-        current.codenames.cyan,
-        current.codenames.crimson
-      );
-      setSelectedNodeId(null);
-      setArmedOp(null);
-      setGameState(fresh);
-      stateRef.current = fresh;
-      soundEngine.playSelect();
-      peerRef.current?.send({ type: 'REMATCH', seed: newSeed });
-      peerRef.current?.send({ type: 'STATE_SNAPSHOT', state: fresh });
-    } else if (mode === 'solo' || mode === 'tutorial') {
-      const fresh = createInitialGameState(
-        newSeed,
-        current.codenames.cyan,
-        'AI-DIRECTOR'
-      );
-      setMode('solo');
-      setTutorialIndex(null);
-      setSelectedNodeId(null);
-      setArmedOp(null);
-      setGameState(fresh);
-      stateRef.current = fresh;
-      soundEngine.playSelect();
-    }
-  };
+      const nextHostRole = swapRoles ? otherRole(hostRole) : hostRole;
+      const nextHuntersName = swapRoles
+        ? current.codenames.agent_x
+        : current.codenames.hunters;
+      const nextAgentXName = swapRoles
+        ? current.codenames.hunters
+        : current.codenames.agent_x;
 
-  const handleReconnect = () => {
-    peerRef.current?.reconnect();
+      const fresh = createAgentXGameState(
+        newSeed,
+        nextHuntersName,
+        nextAgentXName
+      );
+      setHostRole(nextHostRole);
+      hostRoleRef.current = nextHostRole;
+      setBlackoutArmed(false);
+      setDoubleMoveArmed(false);
+      setGameState(fresh);
+      stateRef.current = fresh;
+      soundEngine.playSelect();
+
+      peerRef.current?.send({
+        type: 'REMATCH',
+        seed: newSeed,
+        hostRole: nextHostRole,
+      });
+      peerRef.current?.send({
+        type: 'STATE_SNAPSHOT',
+        state: fresh,
+        hostRole: nextHostRole,
+      });
+      return;
+    }
+
+    // Solo / Tutorial rematch
+    const nextSoloRole: RoleId = swapRoles
+      ? otherRole(viewerRole)
+      : viewerRole;
+    handleStartSolo(nextSoloRole);
   };
 
   const handleExitToLobby = () => {
@@ -776,9 +707,10 @@ export default function App() {
     setRoomCode('');
     setGameState(null);
     stateRef.current = null;
-    setSelectedNodeId(null);
-    setArmedOp(null);
     setTutorialIndex(null);
+    setTutorialStepCompleted(false);
+    setBlackoutArmed(false);
+    setDoubleMoveArmed(false);
     setScreen('lobby');
   };
 
@@ -788,6 +720,8 @@ export default function App() {
         <LobbyScreen
           codename={codename}
           onCodenameChange={handleCodenameChange}
+          hostPreferredRole={hostRole}
+          onHostRoleChange={setHostRole}
           networkStatus={networkStatus}
           networkDetail={networkDetail}
           hostedRoomCode={roomCode}
@@ -803,41 +737,52 @@ export default function App() {
       ) : (
         <WarRoom
           state={gameState}
-          viewer={localPlayer}
+          viewerRole={viewerRole}
           mode={mode}
           roomCode={roomCode}
           networkStatus={networkStatus}
-          selectedNodeId={selectedNodeId}
-          dispatchRatio={dispatchRatio}
-          armedOp={armedOp}
+          selectedHunterId={selectedHunterId}
+          blackoutArmed={blackoutArmed}
+          doubleMoveArmed={doubleMoveArmed}
+          showPossibleZones={showPossibleZones}
           sidebarOpen={sidebarOpen}
           unreadChatCount={unreadChatCount}
           messages={messages}
           muted={muted}
           tutorialStep={activeTutorialStep}
           tutorialStepCompleted={tutorialStepCompleted}
-          tutorialClockPaused={tutorialClockPaused}
-          onTutorialContinue={handleTutorialContinue}
-          onTutorialBack={handleTutorialBack}
+          onTutorialContinue={() => {
+            setTutorialStepCompleted(false);
+            setTutorialIndex((idx) =>
+              idx !== null && idx + 1 < TUTORIAL_STEPS.length ? idx + 1 : idx
+            );
+          }}
+          onTutorialBack={() => {
+            setTutorialStepCompleted(false);
+            setTutorialIndex((idx) => (idx !== null && idx > 0 ? idx - 1 : idx));
+          }}
           onTutorialDismiss={() => {
             setTutorialIndex(null);
             setTutorialStepCompleted(false);
           }}
-          onTutorialStartSolo={handleStartSolo}
-          onNodeTap={handleNodeTap}
-          onBackgroundTap={() => {
-            setSelectedNodeId(null);
-            setArmedOp(null);
+          onTutorialStartSolo={() => handleStartSolo('hunters')}
+          onSelectHunter={handleSelectHunter}
+          onCityTap={handleCityTap}
+          onTriggerRadarScan={handleTriggerRadarScan}
+          onToggleBlackout={() => {
+            setBlackoutArmed((v) => !v);
+            soundEngine.playSelect();
           }}
-          onSelectRatio={handleSelectRatio}
-          onUpgradeNode={handleUpgradeNode}
-          onTriggerSweep={handleTriggerSweep}
-          onArmOp={setArmedOp}
+          onToggleDoubleMove={() => {
+            setDoubleMoveArmed((v) => !v);
+            soundEngine.playSelect();
+          }}
+          onTogglePossibleZones={handleTogglePossibleZones}
           onToggleSidebar={handleToggleSidebar}
           onSendChat={handleSendChat}
           onToggleMute={handleToggleMute}
           onOpenHelp={() => setHelpOpen(true)}
-          onReconnect={handleReconnect}
+          onReconnect={() => peerRef.current?.reconnect()}
           onRematch={handleRematch}
           onExitToLobby={handleExitToLobby}
         />

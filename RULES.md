@@ -1,148 +1,91 @@
-# SPY NETWORK — Official Rules Booklet
+# SPY NETWORK: Agent X — Official Rules Booklet
 
-Welcome to **SPY NETWORK**, a real-time Cold War strategy game for two players (or solo against an AI opponent). This booklet explains the aim of the game, every component on the war-room screen, and how to win, written in plain British English.
+Welcome to **SPY NETWORK**, a turn-based Cold War hidden-movement strategy game inspired by classic *Scotland Yard / Agent X* cat-and-mouse manhunts. There is **no currency**, **no shopping or upgrading**, and **no frantic real-time timer**—just pure deduction, bluffing, and tactical positioning.
 
 ---
 
 ## 1. The Aim of the Game
 
-You direct an intelligence network—either **Cyan** (Host / Player 1) or **Crimson** (Guest / Player 2 / AI)—across a global map of **16 connected cities**.
+One player commands **The Hunters** (3 visible field agents in Cyan) while the other plays **Agent X** (a single hidden rogue spy in Crimson) across an 18-city Cold War European transit map.
 
-You win the match in one of two ways:
-
-1. **Total Domination:** Capture every enemy-controlled city on the map.
-2. **Operation Clock Expiry (6:00):** If both networks still hold cities when the 6-minute timer reaches `00:00`, the player controlling **more total cities** wins.
-   - **Tiebreaker:** If both players hold the exact same number of cities when time expires, the player with more accumulated **Intel** wins. If Intel is also identical, the match ends in a stalemate.
+- **The Hunters win** if any Hunter lands directly on **Agent X's** current city, or if the Hunters block every single exit so Agent X has no legal move left.
+- **Agent X wins** by evading capture through the end of **Turn 20**.
 
 ---
 
 ## 2. Game Modes
 
-- **2-Player Network Match (WebRTC Peer-to-Peer):** One player selects **CREATE NETWORK** to generate a 4-letter room code and shares it with a friend. The friend enters that code and selects **JOIN NETWORK**. No accounts or backend servers are needed. When the match ends, the Host can tap **REMATCH** to generate a fresh symmetrical map without disconnecting.
-- **Solo Simulation vs AI:** Start immediately against a strategic AI opponent that obeys the same Fog of War and resource rules as you.
-- **Interactive Tutorial:** A calm, self-paced 9-step walkthrough where the clock stays paused while you read and practise every control.
-- **In-Game Help (Field Manual):** Tap **Help** at the top of the screen at any time for a quick reference. In Solo and Tutorial modes, opening Help automatically pauses the clock.
+- **Play as The Hunters (vs AI):** Command Agents Alpha, Bravo, and Charlie to track down a clever AI Agent X.
+- **Play as Agent X (vs AI):** Slip through the cracks and outsmart 3 AI Hunters who deduce your possible hideouts strictly from your public Travel Log.
+- **2-Player Network Match (WebRTC Peer-to-Peer):** Choose whether to host as **Hunters** or **Agent X**, tap **CREATE NETWORK** to generate a 4-letter room code, and send it to a friend. At match end, you can rematch immediately or **Swap Sides** without disconnecting.
+- **Interactive Tutorial:** A calm, self-paced 6-step guided mission that lets you practise moving Hunters, running a Radar Scan, and toggling Possible Zones before playing a full match.
 
 ---
 
-## 3. The War-Room Map & Components
+## 3. Components on the War-Room Board
 
-### A. Cities (16 Symmetrical Nodes)
-Each match generates a fair, mirrored layout of 16 global cities (such as London, Berlin, Tokyo, Cairo, Vienna, and Havana):
+### A. 18 Global Cities & 3 Transit Lines
+Cities (London, Paris, Berlin, Prague, Vienna, Rome, Moscow, Istanbul, and more) are connected by three colour-coded transit networks. **Travel is unlimited**—there are no tickets or currency to buy.
 
-- **2 Headquarters (HQ):** Each player begins with 1 HQ city on opposite sides of the map, marked with a faint dashed outer ring and an `HQ` tag. Each HQ starts with **15 Operatives**.
-- **14 Neutral Cities (Grey):** Unclaimed cities guarded by small neutral garrisons (**5 to 10 Operatives**). Central chokepoint cities carry slightly stronger garrisons (**8 to 10 Operatives**), mirrored identically for both players.
+| Line Style | Transit Type | Role on the Map |
+| :--- | :--- | :--- |
+| **Dotted Grey** | **Local Road** | Short hops connecting neighbouring cities. |
+| **Dashed Amber** | **Express Rail** | Medium cross-region express corridors. |
+| **Curved Cyan** | **Covert Flight** | Long-range air links between major hubs (marked with a cyan centre dot). |
 
-### B. Dotted Flight Paths
-Dotted lines connect neighbouring cities. Operatives can only travel directly between cities joined by a dotted flight path. When you tap one of your cities to select it, every connected flight path illuminates to show your valid destinations.
+### B. The Pieces
+- **The Hunters (`A`, `B`, `C` — Cyan Diamonds):** Always visible on the map. Two Hunters may never occupy the exact same city, forcing you to spread out into a net.
+- **Agent X (`X` — Crimson Hexagon):** Completely hidden from the Hunters on most turns! Agent X's own screen always shows their position and recent crimson trail.
 
-### C. Moving Squads
-When you dispatch operatives, they travel along the dotted line as a glowing directional chevron in your network's colour, carrying a number badge showing how many operatives are in that squad.
-
----
-
-## 4. Resources: Operatives & Intel
-
-There are two resources to manage throughout an operation:
-
-### 1. Operatives (City Personnel)
-- Shown as the **number inside each city**.
-- Used to capture neutral or enemy cities and defend your own.
-- Every controlled city automatically recruits **+1 Operative per second**, up to a natural soft cap of **50 Operatives**. (You can still send reinforcements above 50, though natural recruitment pauses until the count drops below 50.)
-
-### 2. Intel (Your Strategic Currency)
-- Displayed in the top-right **Encrypted Comms** sidebar (or in the bottom bar if the sidebar is collapsed), alongside your live income rate (for example, `+2.5/s`).
-- **Starting Balance:** Both players begin every standard match with **5 Intel**.
-- **How You Earn Intel:**
-  - Every controlled **Safe House** or **Black Site** generates **+1 Intel every 2 seconds** (`+0.5/s`).
-  - Every controlled **Intelligence Hub** generates **+1 Intel every 1 second** (`+1.0/s` — double speed).
-- **What Intel Buys:** City Upgrades (**15 Intel**) and Covert Operations (**10 to 25 Intel**).
+### C. Top Sighting & Trail Strip (Always Visible)
+Everything you need to deduce Agent X's whereabouts stays visible directly above the map—nothing is hidden inside a sidebar:
+- **Whose Turn It Is** (and how many Hunters still need orders).
+- **Last Sighting & Trail:** Shows the last city where Agent X appeared on radar plus every transit type used since (for example: `VIENNA (T3) → FLIGHT → ROAD`).
+- **Possible Zones Button (Hunters Only):** An optional deduction helper that highlights every city Agent X could mathematically reach from the public Travel Log with dashed amber rings.
 
 ---
 
-## 5. Moving Operatives & Dispatch Strength
+## 4. How a Turn Plays Out
 
-### How to Deploy Operatives
-1. **Tap any friendly city** (your colour) to select it.
-2. **Tap any connected neighbouring city** to send operatives along the dotted flight path.
-   - Tapping a **neutral or enemy neighbour** launches an assault.
-   - Tapping a **friendly neighbour** sends reinforcements to strengthen that city.
+Each match lasts up to **20 turns**, alternating cleanly:
 
-### Dispatch Strength Levels (`25%` / `50%` / `100%`)
-The segmented toggle in the **bottom-left corner** sets what share of a city's operatives are sent each time you tap a destination. **At least 1 operative always remains behind** so you never accidentally abandon a city.
-
-| Strength | Share Sent | Example (from a city with 20 Operatives) | Best Used For |
-| :--- | :--- | :--- | :--- |
-| **25%** | One quarter | Sends **5**, leaves **15** | Light probes or grabbing weak neutral cities while keeping strong home defence. |
-| **50%** | One half | Sends **10**, leaves **10** | Balanced expansion and steady front-line reinforcement. |
-| **100%** | All except 1 | Sends **19**, leaves **1** | All-out assaults or rapidly moving rear troops up to the front line. |
-
-*Keyboard shortcuts (if using a keyboard): press `1` for 25%, `2` for 50%, `3` for 100%, and `Esc` to deselect or cancel targeting.*
+1. **Agent X Moves First:**
+   - Agent X taps any glowing connected city not occupied by a Hunter.
+   - The Hunters do **not** see which city Agent X moved to—they only see **which transit type** was used (`ROAD`, `RAIL`, or `FLIGHT`) added to the Travel Log.
+2. **Radar Reveal Check (Turns 3, 7, 11, 15, and 19):**
+   - On these five turns, Agent X's exact location flashes on radar for the Hunters with a pulsing crimson `SEEN T#` marker!
+   - On the very next turn, Agent X vanishes into hiding again—leaving the Hunters to follow the transit clues from that sighting.
+3. **The Hunters Move Next:**
+   - Move Agents **A**, **B**, and **C** one step each along any connected Road, Rail, or Flight line.
+   - The game automatically selects your next unmoved Agent (or you can tap any unmoved Agent button at the bottom left—or tap their city on the map—to move them in any order).
+   - If any Hunter lands on Agent X's hidden city, the match ends immediately in a **Hunter Victory**!
 
 ---
 
-## 6. City Specialisations (Upgrades)
+## 5. Tactical Tools (Fixed Uses — Zero Currency)
 
-Every city begins as a **Safe House (Circle)** for free. Once you have **15 Intel**, you can specialise any controlled Safe House permanently (until captured):
+Each side starts with a small set of signature Cold War tools displayed directly on the bottom bar:
 
-### How to Upgrade a Safe House
-1. Ensure you have at least **15 Intel**.
-2. **Tap any friendly Circle city (Safe House)** on the map to select it.
-3. An **Upgrade Bar** appears just above the bottom controls. Tap either **Intel Hub · 15** or **Black Site · 15**.
+### Hunters' Tool
+- **Radar Scan (2 uses per match):** Tap **Radar Scan** before moving on your turn. It sweeps around Alpha, Bravo, and Charlie and immediately tells you whether Agent X is hiding **1 hop away** from one of your Agents—without using up your turn!
 
-### The Three City Types
-
-| Shape | Name | Cost | Effect |
-| :--- | :--- | :--- | :--- |
-| **Circle** | **Safe House** | Free (default) | `+1 Operative/sec` (up to 50) and `+1 Intel every 2 seconds`. |
-| **Hexagon (`2X`)** | **Intelligence Hub** | 15 Intel | Generates Intel **2x faster** (`+1 Intel/sec`) and reveals Fog of War **2 hops away**. Ideal on safe rear cities. |
-| **Diamond (`1.5X`)** | **Black Site** | 15 Intel | Fortified stronghold. Defending operatives fight at **1.5x strength** against incoming attacks. Ideal on central chokepoints. |
-
-*Note: If a specialised city is captured by an opponent, it reverts to a standard Safe House.*
+### Agent X's Gadgets
+- **Blackout (3 uses per match):** Tap **Blackout** to arm it before picking your destination city. Your move is recorded as **`????`** in the Travel Log instead of Road, Rail, or Flight—blinding the Hunters' deduction.
+- **Double Move (2 uses per match):** Tap **Double Move** to arm it before moving to take **two consecutive moves in a single turn**. Particularly devastating right after a Radar Reveal turn so you vanish two cities away before the Hunters can react!
 
 ---
 
-## 7. Fog of War & Combat Rules
+## 6. Travel Log, Live Chat & Audio Cues
 
-All combat in **SPY NETWORK** is **100% deterministic**—there are no dice rolls or random chance.
-
-### Fog of War (`ENCRYPTED`)
-- You see exact operative counts and specialisations on **cities you own** and **directly connected neighbour cities** (1 hop away).
-- An **Intelligence Hub** extends your vision to **2 hops away**.
-- Distant cities outside your vision appear with a `?` and the label **`ENCRYPTED`** until you expand closer or trigger a **Surveillance Sweep**.
-
-### Mid-Flight Interceptions (1-to-1)
-If two opposing squads travel in **opposite directions along the same dotted flight path**, they clash mid-flight. Equal numbers cancel each other out **1-to-1**, and any surviving operatives continue to their destination.
-
-### Capturing a City
-- Against a **Safe House** or **Intelligence Hub** (`1.0x` defence): your arriving squad must outnumber the defending operatives. Remaining attackers occupy the city.
-- Against a **Black Site** (`1.5x` defence): every defender counts as `1.5` operatives. For example, **10 defenders** in a Black Site have an effective defence strength of **15**—an enemy must send **16 or more operatives** to capture it.
-
----
-
-## 8. Covert Operations (Bottom-Right Action Bar)
-
-Spend accumulated **Intel** to disrupt your opponent or gather intelligence:
-
-| Operation | Cost | How to Use | Effect |
-| :--- | :--- | :--- | :--- |
-| **Surveillance Sweep** | **10 Intel** | **1 tap:** tap `Sweep · 10`. | Instantly reveals every city, specialisation, operative count, and moving squad across the entire map for **8 seconds**. |
-| **Signal Jam** | **20 Intel** | **2 taps:** tap `Signal Jam · 20`, then tap any enemy city. | Freezes the target city for **10 seconds** so it cannot dispatch operatives. Triggers an immediate warning alert in the Wiretap Log. |
-| **Double Agent** | **25 Intel** | **2 taps:** tap `Double Agent · 25`, then tap any enemy city. | Secretly compromises the enemy city (marked `DA` only on your screen). Completely invisible to your rival until they next dispatch operatives from that city—at which point **50% defect to your side mid-flight**, reversing course to raid the compromised city as a breach alert sounds! |
-
----
-
-## 9. Encrypted Comms Sidebar & Audio Cues
-
-Tap **Comms** in the top bar to show or hide the right-hand sidebar (taking roughly 28% width on landscape tablets):
-
-- **Top Status Panel:** Displays the 6-minute Operation Clock, your current Intel and earn rate, and a Cyan-vs-Crimson city control bar.
-- **Wiretap Log (Middle):** Real-time tactical alerts for city captures, Signal Jams, and Double Agent breaches.
-- **Direct Channel (Bottom):** Live encrypted text chat between both players over PeerJS, with timestamps and an unread counter badge when the sidebar is collapsed.
+Tap **Log & Chat** in the top bar to show or hide the right-hand sidebar:
+- **20-Turn Reveal Tracker:** Shows all 20 turns with Radar Reveal turns highlighted in crimson.
+- **Full Travel Log:** Complete history of Agent X's transit modes and sightings.
+- **Encrypted Chat:** Live peer-to-peer text chat in 2-player matches (with unread notifications when collapsed).
 
 ### Synthesised Cold War Audio (Mute Toggle in Top Bar)
-- **Radar Ping:** Selecting a city or switching dispatch strength.
-- **Sonar Thump:** Capturing a city.
-- **Static Buzz:** Signal Jam deployed or detected.
-- **Covert Breach Chime:** Double Agent defection triggered mid-flight.
-- **Morse-Code Tap:** Incoming message in Direct Channel chat.
+- **Radar Ping:** Selecting an Agent or clearing a Radar Scan.
+- **Tactical Blip:** Moving an Agent across the transit map.
+- **Deep Sonar Thump:** Radar Reveal sighting or Agent X capture.
+- **Static Buzz:** Agent X activating a Blackout.
+- **Breach Chime:** Agent X engaging a Double Move.
+- **Morse-Code Tap:** Incoming chat message in a 2-player match.

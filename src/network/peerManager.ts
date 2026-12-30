@@ -1,4 +1,9 @@
-import { ChatMessage, GameAction, GameState } from '../game/types';
+import {
+  AgentXGameState,
+  ChatMessage,
+  PlayerAction,
+  RoleId,
+} from '../game/types';
 import { PeerDataConnection, PeerInstance } from '../types/peerjs';
 
 export type NetworkStatus =
@@ -16,13 +21,14 @@ export type PeerPacket =
   | {
       type: 'START_MATCH';
       seed: number;
-      hostCodename: string;
-      guestCodename: string;
+      hostRole: RoleId;
+      huntersCodename: string;
+      agentXCodename: string;
     }
-  | { type: 'STATE_SNAPSHOT'; state: GameState }
-  | { type: 'ACTION_INTENT'; action: GameAction }
+  | { type: 'STATE_SNAPSHOT'; state: AgentXGameState; hostRole: RoleId }
+  | { type: 'ACTION_INTENT'; action: PlayerAction }
   | { type: 'CHAT'; message: ChatMessage }
-  | { type: 'REMATCH'; seed: number }
+  | { type: 'REMATCH'; seed: number; hostRole: RoleId }
   | { type: 'PING'; ts: number }
   | { type: 'PONG'; ts: number };
 
@@ -87,18 +93,18 @@ export class PeerNetworkManager {
     this.intentionallyClosed = false;
     this.role = 'host';
     this.roomCode = (customCode || generateRoomCode()).toUpperCase();
-    this.callbacks.onStatusChange('initializing', 'Allocating secure frequency...');
+    this.callbacks.onStatusChange(
+      'initializing',
+      'Allocating secure frequency...'
+    );
 
     await waitForPeerGlobal();
     const PeerCtor = window.Peer!;
 
     return new Promise((resolve, reject) => {
       const peerId = `${PEER_PREFIX}${this.roomCode}`;
-      const peer = new PeerCtor(peerId, {
-        debug: 0,
-      });
+      const peer = new PeerCtor(peerId, { debug: 0 });
       this.peer = peer;
-
       let opened = false;
 
       peer.on('open', () => {
@@ -111,7 +117,6 @@ export class PeerNetworkManager {
       });
 
       peer.on('connection', (incomingConn) => {
-        // Accept new or reconnecting guest connection
         if (this.conn && this.conn !== incomingConn) {
           try {
             this.conn.close();
@@ -124,7 +129,10 @@ export class PeerNetworkManager {
 
       peer.on('disconnected', () => {
         if (!this.intentionallyClosed && !peer.destroyed) {
-          this.callbacks.onStatusChange('reconnecting', 'Signaling link interrupted...');
+          this.callbacks.onStatusChange(
+            'reconnecting',
+            'Signaling link interrupted...'
+          );
           try {
             peer.reconnect();
           } catch {
@@ -135,7 +143,6 @@ export class PeerNetworkManager {
 
       peer.on('error', (err) => {
         if (!opened && err.type === 'unavailable-id') {
-          // Retry once with a fresh room code if collision occurs
           const nextCode = generateRoomCode();
           this.hostRoom(nextCode).then(resolve).catch(reject);
           return;
@@ -202,7 +209,10 @@ export class PeerNetworkManager {
 
   public async reconnect(): Promise<void> {
     if (!this.roomCode || !this.role) return;
-    this.callbacks.onStatusChange('reconnecting', 'Re-establishing encrypted link...');
+    this.callbacks.onStatusChange(
+      'reconnecting',
+      'Re-establishing encrypted link...'
+    );
 
     if (this.role === 'guest') {
       try {
@@ -259,10 +269,7 @@ export class PeerNetworkManager {
     conn.on('close', () => {
       this.stopHeartbeat();
       if (!this.intentionallyClosed) {
-        this.callbacks.onStatusChange(
-          'disconnected',
-          'Connection lost'
-        );
+        this.callbacks.onStatusChange('disconnected', 'Connection lost');
         this.callbacks.onPeerDisconnected();
       }
     });
@@ -270,10 +277,7 @@ export class PeerNetworkManager {
     conn.on('error', () => {
       this.stopHeartbeat();
       if (!this.intentionallyClosed) {
-        this.callbacks.onStatusChange(
-          'disconnected',
-          'Connection interrupted'
-        );
+        this.callbacks.onStatusChange('disconnected', 'Connection interrupted');
         this.callbacks.onPeerDisconnected();
       }
     });

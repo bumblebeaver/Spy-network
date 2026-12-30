@@ -1,578 +1,474 @@
 import {
-  GAME_CONSTANTS,
-  GameAction,
-  GameState,
-  OperativeSquad,
-  PlayerId,
-  WiretapAlert,
+  AgentXGameState,
+  GAME_RULES,
+  HunterUnit,
+  PlayerAction,
+  RoleId,
+  TransitType,
 } from './types';
 
 export type SoundCue =
-  | 'dispatch'
+  | 'move'
+  | 'reveal'
+  | 'blackout'
+  | 'double_move'
+  | 'scan_hit'
+  | 'scan_clear'
   | 'capture'
-  | 'clash'
-  | 'upgrade'
-  | 'sweep'
-  | 'jam'
-  | 'defection'
-  | 'double_agent_plant'
   | 'victory'
   | 'defeat';
 
-export interface StepOutcome {
-  state: GameState;
-  cues: Array<{ cue: SoundCue; forPlayer?: PlayerId | 'all' }>;
+export interface ActionOutcome {
+  state: AgentXGameState;
+  cues: Array<{ cue: SoundCue; forRole?: RoleId | 'all' }>;
 }
 
-export interface VisibilityMap {
-  visibleNodes: Set<string>;
-  visibleSquadIds: Set<string>;
-  sweepActive: boolean;
+export interface NeighborRoute {
+  cityId: string;
+  transit: TransitType;
+  routeId: string;
 }
 
-export function getOpponent(player: PlayerId): PlayerId {
-  return player === 'cyan' ? 'crimson' : 'cyan';
+export function getNeighborRoutes(
+  state: AgentXGameState,
+  cityId: string
+): NeighborRoute[] {
+  const out: NeighborRoute[] = [];
+  for (const r of state.routes) {
+    if (r.a === cityId) {
+      out.push({ cityId: r.b, transit: r.type, routeId: r.id });
+    } else if (r.b === cityId) {
+      out.push({ cityId: r.a, transit: r.type, routeId: r.id });
+    }
+  }
+  return out;
 }
 
-export function getEdgeBetween(state: GameState, a: string, b: string) {
-  return state.edges.find(
-    (e) => (e.a === a && e.b === b) || (e.a === b && e.b === a)
+export function getHunterOccupiedSet(
+  state: AgentXGameState,
+  excludeHunterId?: HunterUnit['id']
+): Set<string> {
+  const set = new Set<string>();
+  for (const h of state.hunters) {
+    if (h.id !== excludeHunterId) set.add(h.cityId);
+  }
+  return set;
+}
+
+export function getLegalHunterMoves(
+  state: AgentXGameState,
+  hunterId: HunterUnit['id']
+): NeighborRoute[] {
+  const hunter = state.hunters.find((h) => h.id === hunterId);
+  if (!hunter) return [];
+  const otherHunters = getHunterOccupiedSet(state, hunterId);
+  const allNeighbors = getNeighborRoutes(state, hunter.cityId);
+  const filtered = allNeighbors.filter((n) => !otherHunters.has(n.cityId));
+  // Deduplicate by target city (preferring road < rail < flight if multiple exist)
+  const seen = new Set<string>();
+  return filtered.filter((n) => {
+    if (seen.has(n.cityId)) return false;
+    seen.add(n.cityId);
+    return true;
+  });
+}
+
+export function getLegalAgentXMoves(state: AgentXGameState): NeighborRoute[] {
+  const occupied = getHunterOccupiedSet(state);
+  return getNeighborRoutes(state, state.agentXCityId).filter(
+    (n) => !occupied.has(n.cityId)
   );
 }
 
-export function computeVisibility(state: GameState, viewer: PlayerId): VisibilityMap {
-  const visibleNodes = new Set<string>();
-  const sweepActive = state.sweepUntil[viewer] > state.elapsedMs;
+/**
+ * Pure deduction engine: computes every city Agent X could mathematically occupy
+ * right now based ONLY on public Travel Log clues since the last radar sighting.
+ */
+export function computePossibleAgentXCities(
+  state: AgentXGameState
+): Set<string> {
+  if (!state.lastRevealedCityId || state.lastRevealedTurn === null) {
+    return new Set();
+  }
 
-  if (sweepActive) {
-    Object.keys(state.nodes).forEach((id) => visibleNodes.add(id));
-  } else {
-    for (const node of Object.values(state.nodes)) {
-      if (node.owner !== viewer) continue;
-      visibleNodes.add(node.id);
+  // Find the index of the last reveal entry in travelLog
+  let startIdx = -1;
+  for (let i = state.travelLog.length - 1; i >= 0; i--) {
+    if (state.travelLog[i].revealedCityId) {
+      startIdx = i;
+      break;
+    }
+  }
+  if (startIdx === -1) return new Set();
 
-      const hop1 = state.adjacency[node.id] || [];
-      for (const n1 of hop1) {
-        visibleNodes.add(n1);
-        if (node.specialization === 'intel_hub') {
-          const hop2 = state.adjacency[n1] || [];
-          for (const n2 of hop2) {
-            visibleNodes.add(n2);
-          }
+  let candidates = new Set<string>([state.lastRevealedCityId]);
+
+  for (let i = startIdx + 1; i < state.travelLog.length; i++) {
+    const step = state.travelLog[i];
+    const nextSet = new Set<string>();
+    for (const cid of candidates) {
+      const neighbors = getNeighborRoutes(state, cid);
+      for (const n of neighbors) {
+        if (step.transit === 'blackout' || step.transit === n.transit) {
+          nextSet.add(n.cityId);
         }
       }
     }
+    candidates = nextSet;
   }
 
-  const visibleSquadIds = new Set<string>();
-  for (const sq of state.squads) {
-    if (
-      sweepActive ||
-      sq.owner === viewer ||
-      visibleNodes.has(sq.fromId) ||
-      visibleNodes.has(sq.toId)
-    ) {
-      visibleSquadIds.add(sq.id);
+  // Exclude cities currently occupied by a Hunter (if Agent X were there, they'd already be caught!)
+  if (state.status === 'playing') {
+    for (const h of state.hunters) {
+      candidates.delete(h.cityId);
     }
   }
 
-  return { visibleNodes, visibleSquadIds, sweepActive };
+  return candidates;
 }
 
-function pushAlert(
-  state: GameState,
-  severity: WiretapAlert['severity'],
-  message: string,
-  targetPlayer: PlayerId | 'all' = 'all'
-) {
-  state.alerts.push({
-    id: `al-${state.nextSeq++}`,
-    timestampMs: state.elapsedMs,
-    severity,
-    message,
-    targetPlayer,
-  });
-  if (state.alerts.length > 40) {
-    state.alerts.splice(0, state.alerts.length - 40);
+export function getNextRevealTurn(currentTurn: number): number | null {
+  for (const t of GAME_RULES.REVEAL_TURNS) {
+    if (t >= currentTurn) return t;
   }
+  return null;
 }
 
-function cloneStateShallow(state: GameState): GameState {
-  const nodesCopy: GameState['nodes'] = {};
-  for (const [k, v] of Object.entries(state.nodes)) {
-    nodesCopy[k] = { ...v };
-  }
+export function isRevealTurn(turn: number): boolean {
+  return GAME_RULES.REVEAL_TURNS.includes(turn);
+}
+
+function cloneState(state: AgentXGameState): AgentXGameState {
   return {
     ...state,
-    nodes: nodesCopy,
-    squads: state.squads.map((s) => ({ ...s })),
-    effects: state.effects.map((e) => ({ ...e })),
-    intel: { ...state.intel },
-    sweepUntil: { ...state.sweepUntil },
-    alerts: [...state.alerts],
+    hunters: state.hunters.map((h) => ({ ...h })),
+    agentXHistory: [...state.agentXHistory],
+    travelLog: state.travelLog.map((e) => ({ ...e })),
+    events: [...state.events],
+    pulses: [], // Fresh pulses per action so animations replay crisply
   };
 }
 
-export function applyAction(
-  prevState: GameState,
-  player: PlayerId,
-  action: GameAction
-): StepOutcome {
+function addEvent(
+  state: AgentXGameState,
+  severity: AgentXGameState['events'][number]['severity'],
+  message: string
+) {
+  state.events.push({
+    id: `ev-${state.nextSeq++}`,
+    turn: state.turn,
+    severity,
+    message,
+  });
+  if (state.events.length > 45) {
+    state.events.splice(0, state.events.length - 45);
+  }
+}
+
+export function applyPlayerAction(
+  prevState: AgentXGameState,
+  role: RoleId,
+  action: PlayerAction
+): ActionOutcome {
   if (prevState.status !== 'playing') {
     return { state: prevState, cues: [] };
   }
 
-  const state = cloneStateShallow(prevState);
-  const cues: StepOutcome['cues'] = [];
+  const state = cloneState(prevState);
+  const cues: ActionOutcome['cues'] = [];
 
-  if (action.type === 'DISPATCH') {
-    const from = state.nodes[action.fromId];
-    const to = state.nodes[action.toId];
-    if (!from || !to) return { state: prevState, cues: [] };
-    if (from.owner !== player) return { state: prevState, cues: [] };
-    if (from.jammedUntil > state.elapsedMs) return { state: prevState, cues: [] };
+  if (action.type === 'AGENT_X_MOVE') {
+    if (role !== 'agent_x' || state.activeTurn !== 'agent_x') {
+      return { state: prevState, cues: [] };
+    }
 
-    const edge = getEdgeBetween(state, from.id, to.id);
-    if (!edge) return { state: prevState, cues: [] };
+    const legal = getLegalAgentXMoves(state);
+    const matched = legal.find(
+      (n) => n.cityId === action.toCityId && n.transit === action.transit
+    );
+    if (!matched) {
+      return { state: prevState, cues: [] };
+    }
 
-    const available = Math.floor(from.operatives);
-    if (available <= 1) return { state: prevState, cues: [] };
+    const useBlackout = action.useBlackout && state.agentXBlackoutsLeft > 0;
+    const isSecondStepOfDouble = state.agentXDoubleMoveActive;
+    const startDouble =
+      !isSecondStepOfDouble &&
+      action.startDoubleMove &&
+      state.agentXDoubleMovesLeft > 0;
 
-    let sendCount: number;
-    if (action.ratio === 1) {
-      sendCount = available - 1;
+    if (useBlackout) {
+      state.agentXBlackoutsLeft -= 1;
+    }
+    if (startDouble) {
+      state.agentXDoubleMovesLeft -= 1;
+      state.agentXDoubleMoveActive = true;
+    } else if (isSecondStepOfDouble) {
+      state.agentXDoubleMoveActive = false;
+    }
+
+    state.agentXCityId = action.toCityId;
+    state.agentXHistory.push(action.toCityId);
+
+    const targetCity = state.nodes[action.toCityId];
+    // Reveal occurs on reveal turns (on the first step of that turn so a Double Move can slip away!)
+    const revealsNow = isRevealTurn(state.turn) && !isSecondStepOfDouble;
+
+    state.travelLog.push({
+      turn: state.turn,
+      transit: useBlackout ? 'blackout' : action.transit,
+      revealedCityId: revealsNow ? targetCity.id : null,
+      revealedCityName: revealsNow ? targetCity.name : null,
+      wasDoubleMoveSecondStep: isSecondStepOfDouble,
+    });
+
+    if (revealsNow) {
+      state.lastRevealedCityId = targetCity.id;
+      state.lastRevealedTurn = state.turn;
+      state.pulses.push({
+        id: `p-${state.nextSeq++}`,
+        type: 'reveal',
+        x: targetCity.x,
+        y: targetCity.y,
+        color: 'crimson',
+        label: `SPOTTED · T${state.turn}`,
+      });
+      addEvent(
+        state,
+        'reveal',
+        `RADAR SIGHTING: AGENT X SPOTTED IN ${targetCity.name} (TURN ${state.turn})!`
+      );
+      cues.push({ cue: 'reveal', forRole: 'all' });
+    } else if (useBlackout) {
+      addEvent(
+        state,
+        'alert',
+        `TURN ${state.turn}: BLACKOUT SIGNAL — AGENT X TRANSIT MODE MASKED.`
+      );
+      cues.push({ cue: 'blackout', forRole: 'all' });
     } else {
-      sendCount = Math.floor(available * action.ratio);
-      if (sendCount < 1) sendCount = 1;
-      if (available - sendCount < 1) sendCount = available - 1;
+      const modeName =
+        action.transit === 'flight'
+          ? 'COVERT FLIGHT'
+          : action.transit === 'rail'
+            ? 'EXPRESS RAIL'
+            : 'LOCAL ROAD';
+      addEvent(
+        state,
+        'info',
+        `TURN ${state.turn}: AGENT X TRAVELLED BY ${modeName}${
+          isSecondStepOfDouble ? ' (DOUBLE MOVE)' : ''
+        }.`
+      );
+      cues.push({ cue: 'move', forRole: 'all' });
     }
 
-    if (sendCount <= 0) return { state: prevState, cues: [] };
-
-    from.operatives -= sendCount;
-
-    const compromisedBy =
-      from.compromisedBy && from.compromisedBy !== player
-        ? from.compromisedBy
-        : null;
-    if (compromisedBy) {
-      from.compromisedBy = null;
+    if (startDouble) {
+      addEvent(
+        state,
+        'alert',
+        `DOUBLE MOVE ENGAGED: AGENT X IS TAKING A SECOND STEP!`
+      );
+      cues.push({ cue: 'double_move', forRole: 'all' });
+      // Keep activeTurn as 'agent_x' unless Agent X has no further legal moves
+      if (getLegalAgentXMoves(state).length === 0) {
+        state.agentXDoubleMoveActive = false;
+        state.activeTurn = 'hunters';
+      }
+    } else {
+      // Hand turn to Hunters
+      state.activeTurn = 'hunters';
+      for (const h of state.hunters) {
+        h.movedThisTurn = false;
+      }
     }
 
-    const squad: OperativeSquad = {
-      id: `sq-${state.nextSeq++}`,
-      owner: player,
-      fromId: from.id,
-      toId: to.id,
-      count: sendCount,
-      progress: 0,
-      speed: GAME_CONSTANTS.SQUAD_SPEED_UNITS_PER_SEC / Math.max(edge.length, 60),
-      compromisedBy,
-      defectionTriggered: false,
+    return { state, cues };
+  }
+
+  if (action.type === 'HUNTER_RADAR_SCAN') {
+    if (
+      role !== 'hunters' ||
+      state.activeTurn !== 'hunters' ||
+      state.hunterScansLeft <= 0
+    ) {
+      return { state: prevState, cues: [] };
+    }
+
+    state.hunterScansLeft -= 1;
+
+    let nearestAgent: HunterUnit | null = null;
+    for (const h of state.hunters) {
+      const neighbors = getNeighborRoutes(state, h.cityId);
+      if (neighbors.some((n) => n.cityId === state.agentXCityId)) {
+        nearestAgent = h;
+        break;
+      }
+    }
+
+    const detected = nearestAgent !== null;
+    state.lastScanResult = {
+      turn: state.turn,
+      cityId: nearestAgent ? nearestAgent.cityId : state.hunters[0].cityId,
+      agentLabel: nearestAgent ? nearestAgent.label : 'TASKFORCE',
+      detectedNearby: detected,
+      nearestAgentCode: nearestAgent ? nearestAgent.code : null,
     };
 
-    state.squads.push(squad);
-    cues.push({ cue: 'dispatch', forPlayer: player });
+    for (const h of state.hunters) {
+      const city = state.nodes[h.cityId];
+      if (!city) continue;
+      state.pulses.push({
+        id: `p-${state.nextSeq++}`,
+        type: 'scan',
+        x: city.x,
+        y: city.y,
+        color: nearestAgent?.id === h.id ? 'amber' : 'cyan',
+        label: nearestAgent?.id === h.id ? 'PROXIMITY!' : undefined,
+      });
+    }
+
+    if (detected && nearestAgent) {
+      addEvent(
+        state,
+        'reveal',
+        `RADAR SCAN HIT: AGENT X IS WITHIN 1 HOP OF AGENT ${nearestAgent.label} (${state.nodes[nearestAgent.cityId].name})!`
+      );
+      cues.push({ cue: 'scan_hit', forRole: 'all' });
+    } else {
+      addEvent(
+        state,
+        'info',
+        'RADAR SCAN CLEAR: AGENT X IS NOT ADJACENT TO ANY HUNTER.'
+      );
+      cues.push({ cue: 'scan_clear', forRole: 'all' });
+    }
+
     return { state, cues };
   }
 
-  if (action.type === 'UPGRADE') {
-    const node = state.nodes[action.cityId];
-    if (!node || node.owner !== player) return { state: prevState, cues: [] };
-    if (node.specialization !== 'safe_house') return { state: prevState, cues: [] };
-    if (state.intel[player] < GAME_CONSTANTS.UPGRADE_COST) {
+  if (action.type === 'HUNTER_MOVE') {
+    if (role !== 'hunters' || state.activeTurn !== 'hunters') {
       return { state: prevState, cues: [] };
     }
 
-    state.intel[player] -= GAME_CONSTANTS.UPGRADE_COST;
-    node.specialization = action.specialization;
-
-    const specLabel =
-      action.specialization === 'intel_hub' ? 'INTELLIGENCE HUB' : 'BLACK SITE';
-    pushAlert(
-      state,
-      'info',
-      `${node.name} UPGRADED TO ${specLabel}.`,
-      player
-    );
-    cues.push({ cue: 'upgrade', forPlayer: player });
-    return { state, cues };
-  }
-
-  if (action.type === 'SWEEP') {
-    if (state.intel[player] < GAME_CONSTANTS.SWEEP_COST) {
+    const hunter = state.hunters.find((h) => h.id === action.hunterId);
+    if (!hunter || hunter.movedThisTurn) {
       return { state: prevState, cues: [] };
     }
-    state.intel[player] -= GAME_CONSTANTS.SWEEP_COST;
-    state.sweepUntil[player] = state.elapsedMs + GAME_CONSTANTS.SWEEP_DURATION_MS;
 
-    const hq = Object.values(state.nodes).find((n) => n.owner === player) || Object.values(state.nodes)[0];
-    state.effects.push({
-      id: `fx-${state.nextSeq++}`,
-      type: 'sweep',
-      x: hq.x,
-      y: hq.y,
-      owner: player,
-      createdAt: state.elapsedMs,
-      duration: 1400,
+    const legal = getLegalHunterMoves(state, hunter.id);
+    if (!legal.some((n) => n.cityId === action.toCityId)) {
+      return { state: prevState, cues: [] };
+    }
+
+    hunter.cityId = action.toCityId;
+    hunter.movedThisTurn = true;
+
+    const targetCity = state.nodes[action.toCityId];
+    state.pulses.push({
+      id: `p-${state.nextSeq++}`,
+      type: 'move',
+      x: targetCity.x,
+      y: targetCity.y,
+      color: 'cyan',
     });
 
-    pushAlert(
-      state,
-      'info',
-      'SURVEILLANCE SWEEP ACTIVE: GLOBAL NETWORK DECRYPTED (8S).',
-      player
-    );
-    cues.push({ cue: 'sweep', forPlayer: player });
-    return { state, cues };
-  }
-
-  if (action.type === 'SIGNAL_JAM') {
-    const target = state.nodes[action.targetId];
-    const enemy = getOpponent(player);
-    if (!target || target.owner !== enemy) return { state: prevState, cues: [] };
-    if (state.intel[player] < GAME_CONSTANTS.SIGNAL_JAM_COST) {
-      return { state: prevState, cues: [] };
+    // Check immediate capture!
+    if (hunter.cityId === state.agentXCityId) {
+      state.status = 'finished';
+      state.lastRevealedCityId = targetCity.id;
+      state.lastRevealedTurn = state.turn;
+      state.outcome = {
+        winner: 'hunters',
+        reason: 'captured',
+        finalTurn: state.turn,
+        captureCityName: targetCity.name,
+        agentXCityId: targetCity.id,
+      };
+      state.pulses.push({
+        id: `p-${state.nextSeq++}`,
+        type: 'capture',
+        x: targetCity.x,
+        y: targetCity.y,
+        color: 'cyan',
+        label: 'CAPTURED!',
+      });
+      addEvent(
+        state,
+        'capture',
+        `TARGET CAPTURED! AGENT ${hunter.label} INTERCEPTED AGENT X IN ${targetCity.name} ON TURN ${state.turn}!`
+      );
+      cues.push({ cue: 'capture', forRole: 'all' });
+      cues.push({ cue: 'victory', forRole: 'hunters' });
+      cues.push({ cue: 'defeat', forRole: 'agent_x' });
+      return { state, cues };
     }
 
-    state.intel[player] -= GAME_CONSTANTS.SIGNAL_JAM_COST;
-    target.jammedUntil = state.elapsedMs + GAME_CONSTANTS.SIGNAL_JAM_DURATION_MS;
+    cues.push({ cue: 'move', forRole: 'all' });
 
-    state.effects.push({
-      id: `fx-${state.nextSeq++}`,
-      type: 'jam',
-      x: target.x,
-      y: target.y,
-      owner: player,
-      createdAt: state.elapsedMs,
-      duration: 1100,
-      label: 'JAMMED',
-    });
-
-    pushAlert(
-      state,
-      'warning',
-      `WARNING: SIGNAL JAM DETECTED IN ${target.name} (10S).`,
-      'all'
+    // Check if all Hunters have moved (or remaining hunters have no legal move)
+    const anyHunterRemaining = state.hunters.some(
+      (h) => !h.movedThisTurn && getLegalHunterMoves(state, h.id).length > 0
     );
-    cues.push({ cue: 'jam', forPlayer: 'all' });
-    return { state, cues };
-  }
 
-  if (action.type === 'DOUBLE_AGENT') {
-    const target = state.nodes[action.targetId];
-    const enemy = getOpponent(player);
-    if (!target || target.owner !== enemy) return { state: prevState, cues: [] };
-    if (target.compromisedBy === player) return { state: prevState, cues: [] };
-    if (state.intel[player] < GAME_CONSTANTS.DOUBLE_AGENT_COST) {
-      return { state: prevState, cues: [] };
+    if (!anyHunterRemaining) {
+      // End of round!
+      if (state.turn >= state.maxTurns) {
+        const escapeCity = state.nodes[state.agentXCityId];
+        state.status = 'finished';
+        state.lastRevealedCityId = escapeCity.id;
+        state.lastRevealedTurn = state.turn;
+        state.outcome = {
+          winner: 'agent_x',
+          reason: 'evaded',
+          finalTurn: state.turn,
+          captureCityName: escapeCity.name,
+          agentXCityId: escapeCity.id,
+        };
+        addEvent(
+          state,
+          'capture',
+          `AGENT X ESCAPED! EVADED CAPTURE THROUGH TURN ${state.maxTurns} AT ${escapeCity.name}.`
+        );
+        cues.push({ cue: 'victory', forRole: 'agent_x' });
+        cues.push({ cue: 'defeat', forRole: 'hunters' });
+        return { state, cues };
+      }
+
+      // Check if Agent X is completely cornered before next turn
+      if (getLegalAgentXMoves(state).length === 0) {
+        const trappedCity = state.nodes[state.agentXCityId];
+        state.status = 'finished';
+        state.lastRevealedCityId = trappedCity.id;
+        state.lastRevealedTurn = state.turn;
+        state.outcome = {
+          winner: 'hunters',
+          reason: 'cornered',
+          finalTurn: state.turn,
+          captureCityName: trappedCity.name,
+          agentXCityId: trappedCity.id,
+        };
+        addEvent(
+          state,
+          'capture',
+          `AGENT X CORNERED IN ${trappedCity.name}! ALL ESCAPE ROUTES BLOCKED BY HUNTERS.`
+        );
+        cues.push({ cue: 'capture', forRole: 'all' });
+        cues.push({ cue: 'victory', forRole: 'hunters' });
+        cues.push({ cue: 'defeat', forRole: 'agent_x' });
+        return { state, cues };
+      }
+
+      state.turn += 1;
+      state.activeTurn = 'agent_x';
+      for (const h of state.hunters) {
+        h.movedThisTurn = false;
+      }
     }
 
-    state.intel[player] -= GAME_CONSTANTS.DOUBLE_AGENT_COST;
-    target.compromisedBy = player;
-
-    pushAlert(
-      state,
-      'info',
-      `DOUBLE AGENT INSERTED IN ${target.name}. AWAITING HOSTILE DISPATCH.`,
-      player
-    );
-    cues.push({ cue: 'double_agent_plant', forPlayer: player });
     return { state, cues };
   }
 
   return { state: prevState, cues: [] };
-}
-
-export function stepGameState(prevState: GameState, dtMs: number): StepOutcome {
-  if (prevState.status !== 'playing' || prevState.paused) {
-    return { state: prevState, cues: [] };
-  }
-
-  const clampedDt = Math.min(Math.max(dtMs, 0), 200);
-  const dtSec = clampedDt / 1000;
-  const state = cloneStateShallow(prevState);
-  const cues: StepOutcome['cues'] = [];
-
-  state.elapsedMs += clampedDt;
-
-  // 1. Node Operative & Intel generation
-  for (const node of Object.values(state.nodes)) {
-    if (node.owner === 'neutral') continue;
-
-    if (node.operatives < GAME_CONSTANTS.OPERATIVE_SOFT_CAP) {
-      node.operatives = Math.min(
-        GAME_CONSTANTS.OPERATIVE_SOFT_CAP,
-        node.operatives + GAME_CONSTANTS.OPERATIVE_RATE_PER_SEC * dtSec
-      );
-    }
-
-    const intelRate =
-      node.specialization === 'intel_hub'
-        ? GAME_CONSTANTS.INTEL_HUB_RATE_PER_SEC
-        : GAME_CONSTANTS.INTEL_BASE_RATE_PER_SEC;
-    state.intel[node.owner] += intelRate * dtSec;
-  }
-
-  // 2. Advance squads & trigger mid-flight Double Agent defections
-  const newlySpawned: OperativeSquad[] = [];
-  for (const sq of state.squads) {
-    sq.progress += sq.speed * dtSec;
-
-    if (sq.compromisedBy && !sq.defectionTriggered && sq.progress >= 0.28) {
-      sq.defectionTriggered = true;
-      const defectorOwner = sq.compromisedBy;
-      const defectCount = Math.max(1, Math.floor(sq.count / 2));
-      const loyalCount = sq.count - defectCount;
-      sq.count = loyalCount;
-
-      const fromNode = state.nodes[sq.fromId];
-      const toNode = state.nodes[sq.toId];
-      const defectorId = `sq-${state.nextSeq++}`;
-      sq.immuneToSquadId = defectorId;
-
-      const defector: OperativeSquad = {
-        id: defectorId,
-        owner: defectorOwner,
-        fromId: sq.toId,
-        toId: sq.fromId,
-        count: defectCount,
-        progress: Math.max(0.05, 1 - sq.progress),
-        speed: sq.speed,
-        isDefector: true,
-        immuneToSquadId: sq.id,
-      };
-      newlySpawned.push(defector);
-
-      if (fromNode && toNode) {
-        const fxX = fromNode.x + (toNode.x - fromNode.x) * sq.progress;
-        const fxY = fromNode.y + (toNode.y - fromNode.y) * sq.progress;
-        state.effects.push({
-          id: `fx-${state.nextSeq++}`,
-          type: 'defection',
-          x: fxX,
-          y: fxY,
-          owner: defectorOwner,
-          createdAt: state.elapsedMs,
-          duration: 1400,
-          label: `DEFECTED ${defectCount}`,
-        });
-        pushAlert(
-          state,
-          'breach',
-          `BREACH: DOUBLE AGENT DEFECTED IN ${fromNode.name} (${defectCount} OPERATIVES).`,
-          'all'
-        );
-      }
-      cues.push({ cue: 'defection', forPlayer: 'all' });
-    }
-  }
-
-  if (newlySpawned.length > 0) {
-    state.squads.push(...newlySpawned);
-  }
-
-  // 3. In-flight 1-to-1 interceptions along opposite directions of the same flight path
-  for (let i = 0; i < state.squads.length; i++) {
-    const s1 = state.squads[i];
-    if (s1.count <= 0) continue;
-
-    for (let j = i + 1; j < state.squads.length; j++) {
-      const s2 = state.squads[j];
-      if (s2.count <= 0) continue;
-      if (s1.owner === s2.owner) continue;
-      if (s1.immuneToSquadId === s2.id || s2.immuneToSquadId === s1.id) continue;
-
-      const oppositeSameEdge = s1.fromId === s2.toId && s1.toId === s2.fromId;
-      if (!oppositeSameEdge) continue;
-
-      if (s1.progress + s2.progress >= 1.0) {
-        const clashAmount = Math.min(s1.count, s2.count);
-        s1.count -= clashAmount;
-        s2.count -= clashAmount;
-
-        const nFrom = state.nodes[s1.fromId];
-        const nTo = state.nodes[s1.toId];
-        if (nFrom && nTo) {
-          const t = Math.min(1, Math.max(0, s1.progress));
-          state.effects.push({
-            id: `fx-${state.nextSeq++}`,
-            type: 'clash',
-            x: nFrom.x + (nTo.x - nFrom.x) * t,
-            y: nFrom.y + (nTo.y - nFrom.y) * t,
-            owner: s1.count >= s2.count ? s1.owner : s2.owner,
-            createdAt: state.elapsedMs,
-            duration: 700,
-            label: `-${clashAmount}`,
-          });
-        }
-        cues.push({ cue: 'clash', forPlayer: 'all' });
-      }
-    }
-  }
-
-  // Remove eliminated squads
-  state.squads = state.squads.filter((s) => s.count > 0);
-
-  // 4. Resolve arrivals & deterministic combat
-  const remainingSquads: OperativeSquad[] = [];
-  for (const sq of state.squads) {
-    if (sq.progress < 1.0) {
-      remainingSquads.push(sq);
-      continue;
-    }
-
-    const target = state.nodes[sq.toId];
-    if (!target) continue;
-
-    if (target.owner === sq.owner) {
-      target.operatives += sq.count;
-    } else {
-      const defenseMult =
-        target.specialization === 'black_site'
-          ? GAME_CONSTANTS.BLACK_SITE_DEFENSE_MULT
-          : 1.0;
-      const effectiveDefense = target.operatives * defenseMult;
-
-      if (sq.count > effectiveDefense) {
-        const survivors = Math.max(1, Math.ceil(sq.count - effectiveDefense - 0.0001));
-        const previousOwner = target.owner;
-        target.owner = sq.owner;
-        target.operatives = survivors;
-        target.specialization = 'safe_house';
-        target.jammedUntil = 0;
-        target.compromisedBy = null;
-        target.lastCapturedAt = state.elapsedMs;
-
-        state.effects.push({
-          id: `fx-${state.nextSeq++}`,
-          type: 'capture',
-          x: target.x,
-          y: target.y,
-          owner: sq.owner,
-          createdAt: state.elapsedMs,
-          duration: 1000,
-        });
-
-        const ownerTag = state.codenames[sq.owner] || sq.owner.toUpperCase();
-        pushAlert(
-          state,
-          'capture',
-          previousOwner === 'neutral'
-            ? `${target.name} SECURED BY ${ownerTag}.`
-            : `${target.name} CAPTURED BY ${ownerTag}.`,
-          'all'
-        );
-        cues.push({ cue: 'capture', forPlayer: 'all' });
-      } else {
-        target.operatives = Math.max(0, (effectiveDefense - sq.count) / defenseMult);
-        state.effects.push({
-          id: `fx-${state.nextSeq++}`,
-          type: 'clash',
-          x: target.x,
-          y: target.y,
-          owner: target.owner === 'neutral' ? sq.owner : target.owner,
-          createdAt: state.elapsedMs,
-          duration: 600,
-        });
-        cues.push({ cue: 'clash', forPlayer: 'all' });
-      }
-    }
-  }
-  state.squads = remainingSquads;
-
-  // 5. Prune expired visual effects
-  state.effects = state.effects.filter(
-    (fx) => state.elapsedMs - fx.createdAt < fx.duration
-  );
-
-  // 6. Victory condition check
-  let cyanCities = 0;
-  let crimsonCities = 0;
-  for (const node of Object.values(state.nodes)) {
-    if (node.owner === 'cyan') cyanCities++;
-    if (node.owner === 'crimson') crimsonCities++;
-  }
-
-  const cyanIntel = Math.floor(state.intel.cyan);
-  const crimsonIntel = Math.floor(state.intel.crimson);
-
-  if (cyanCities === 0 || crimsonCities === 0) {
-    state.status = 'finished';
-    const winner: PlayerId | 'draw' =
-      cyanCities === 0 && crimsonCities === 0
-        ? 'draw'
-        : cyanCities > 0
-          ? 'cyan'
-          : 'crimson';
-    state.victory = {
-      winner,
-      reason: winner === 'draw' ? 'stalemate' : 'domination',
-      cyanCities,
-      crimsonCities,
-      cyanIntel,
-      crimsonIntel,
-    };
-    pushAlert(
-      state,
-      'capture',
-      winner === 'draw'
-        ? 'OPERATION CONCLUDED: MUTUAL ANNIHILATION.'
-        : `OPERATION COMPLETE: ${state.codenames[winner]} ACHIEVED TOTAL DOMINATION.`,
-      'all'
-    );
-    if (winner !== 'draw') {
-      cues.push({ cue: 'victory', forPlayer: winner });
-      cues.push({ cue: 'defeat', forPlayer: getOpponent(winner) });
-    }
-  } else if (state.elapsedMs >= state.durationMs) {
-    state.elapsedMs = state.durationMs;
-    state.status = 'finished';
-    let winner: PlayerId | 'draw' = 'draw';
-    let reason: 'territorial' | 'intel_tiebreaker' | 'stalemate' = 'stalemate';
-
-    if (cyanCities !== crimsonCities) {
-      winner = cyanCities > crimsonCities ? 'cyan' : 'crimson';
-      reason = 'territorial';
-    } else if (cyanIntel !== crimsonIntel) {
-      winner = cyanIntel > crimsonIntel ? 'cyan' : 'crimson';
-      reason = 'intel_tiebreaker';
-    }
-
-    state.victory = {
-      winner,
-      reason,
-      cyanCities,
-      crimsonCities,
-      cyanIntel,
-      crimsonIntel,
-    };
-
-    pushAlert(
-      state,
-      'capture',
-      winner === 'draw'
-        ? 'CLOCK EXPIRED: OPERATIONAL STALEMATE.'
-        : `CLOCK EXPIRED: ${state.codenames[winner]} WINS (${reason === 'intel_tiebreaker' ? 'INTEL TIEBREAKER' : 'TERRITORIAL MAJORITY'}).`,
-      'all'
-    );
-    if (winner !== 'draw') {
-      cues.push({ cue: 'victory', forPlayer: winner });
-      cues.push({ cue: 'defeat', forPlayer: getOpponent(winner) });
-    }
-  }
-
-  return { state, cues };
-}
-
-export function getIntelRatePerSec(state: GameState, player: PlayerId): number {
-  let rate = 0;
-  for (const node of Object.values(state.nodes)) {
-    if (node.owner !== player) continue;
-    rate +=
-      node.specialization === 'intel_hub'
-        ? GAME_CONSTANTS.INTEL_HUB_RATE_PER_SEC
-        : GAME_CONSTANTS.INTEL_BASE_RATE_PER_SEC;
-  }
-  return rate;
 }

@@ -4,17 +4,22 @@ import {
   Check,
   Copy,
   Cpu,
+  Crosshair,
+  EyeOff,
   GraduationCap,
   Radio,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { RoleId } from '../game/types';
 import { NetworkStatus } from '../network/peerManager';
 
 interface LobbyScreenProps {
   codename: string;
   onCodenameChange: (val: string) => void;
+  hostPreferredRole: RoleId;
+  onHostRoleChange: (role: RoleId) => void;
   networkStatus: NetworkStatus;
   networkDetail: string;
   hostedRoomCode: string;
@@ -23,7 +28,7 @@ interface LobbyScreenProps {
   onCreateNetwork: () => void;
   onCancelHost: () => void;
   onJoinNetwork: (code: string) => void;
-  onStartSolo: () => void;
+  onStartSolo: (role: RoleId) => void;
   onStartTutorial: () => void;
   onOpenHelp: () => void;
 }
@@ -31,6 +36,8 @@ interface LobbyScreenProps {
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   codename,
   onCodenameChange,
+  hostPreferredRole,
+  onHostRoleChange,
   networkStatus,
   networkDetail,
   hostedRoomCode,
@@ -57,7 +64,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Clipboard fallback ignored cleanly
+      // ignore clipboard errors
     }
   };
 
@@ -90,24 +97,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </defs>
         <rect width="1440" height="820" fill="url(#lobby-grid)" />
         <g stroke="rgba(34,211,238,0.18)" fill="none">
-          <circle cx="720" cy="410" r="180" strokeDasharray="4 8" />
-          <circle cx="720" cy="410" r="320" strokeDasharray="3 10" />
-          <circle cx="720" cy="410" r="460" strokeDasharray="2 12" />
+          <circle cx="720" cy="410" r="190" strokeDasharray="4 8" />
+          <circle cx="720" cy="410" r="340" strokeDasharray="3 10" />
           <line x1="720" y1="0" x2="720" y2="820" strokeDasharray="4 10" />
           <line x1="0" y1="410" x2="1440" y2="410" strokeDasharray="4 10" />
         </g>
-        {/* Decorative vector nodes & flight paths */}
-        <g stroke="rgba(244,63,94,0.22)" strokeDasharray="4 7" strokeWidth="1.2">
-          <line x1="210" y1="220" x2="460" y2="330" />
-          <line x1="460" y1="330" x2="980" y2="330" />
-          <line x1="980" y1="330" x2="1230" y2="210" />
-          <line x1="210" y1="590" x2="520" y2="510" />
-          <line x1="520" y1="510" x2="1230" y2="590" />
+        <g stroke="rgba(245,158,11,0.22)" strokeDasharray="6 6" strokeWidth="1.4" fill="none">
+          <line x1="220" y1="240" x2="540" y2="310" />
+          <line x1="540" y1="310" x2="960" y2="270" />
+          <line x1="960" y1="270" x2="1220" y2="460" />
         </g>
-        <circle cx="210" cy="220" r="6" fill="#22D3EE" opacity="0.45" />
-        <circle cx="460" cy="330" r="5" fill="#64748B" opacity="0.45" />
-        <circle cx="980" cy="330" r="5" fill="#64748B" opacity="0.45" />
-        <circle cx="1230" cy="210" r="6" fill="#F43F5E" opacity="0.45" />
       </svg>
 
       {/* Top Bar */}
@@ -116,11 +115,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
             <polygon
               points="14,2 25,8.5 25,19.5 14,26 3,19.5 3,8.5"
-              fill="rgba(34,211,238,0.12)"
-              stroke="#22D3EE"
+              fill="rgba(244,63,94,0.14)"
+              stroke="#F43F5E"
               strokeWidth="1.8"
             />
-            <circle cx="14" cy="14" r="4" fill="#F43F5E" />
+            <polygon
+              points="14,8 20,14 14,20 8,14"
+              fill="#22D3EE"
+            />
           </svg>
           <span
             className="text-2xl font-bold tracking-wider text-slate-100 whitespace-nowrap"
@@ -144,27 +146,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             onClick={onToggleMute}
             className="min-w-[44px] min-h-[44px] rounded border border-slate-700/80 bg-[#0D131D] hover:bg-slate-800/80 text-slate-200 flex items-center justify-center transition-colors shrink-0"
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            title={muted ? 'Unmute audio' : 'Mute audio'}
           >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-cyan-400" />}
+            {muted ? (
+              <VolumeX className="w-4 h-4 text-rose-400" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-cyan-400" />
+            )}
           </button>
         </div>
       </header>
 
-      {/* Main Content Container */}
+      {/* Main Content */}
       <main className="relative z-10 flex-1 min-h-0 overflow-y-auto war-scroll flex items-center justify-center px-6 md:px-10 py-6">
         <div className="w-full max-w-5xl space-y-6">
-          {/* Header & Codename Strip */}
+          {/* Title & Codename Strip */}
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 pb-4 border-b border-slate-800/80">
             <div className="space-y-1.5 max-w-xl">
               <h1
                 className="text-4xl md:text-5xl font-bold tracking-wide text-slate-50 leading-none"
                 style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
               >
-                COVERT INFLUENCE WAR ROOM
+                AGENT X MANHUNT
               </h1>
               <p className="text-sm text-slate-400 leading-relaxed">
-                Capture rival city sectors across a 16-node global network in real time. Deploy operatives, specialize cities, and run covert ops under Fog of War.
+                A turn-based Cold War hidden-movement game of pure deduction—no currency, no upgrades. Track the fugitive across 18 cities by Road, Rail, and Flight, or slip past three Hunters for 20 turns as Agent X.
               </p>
             </div>
 
@@ -190,14 +195,79 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
           </div>
 
-          {/* 2-Column Landscape Action Grid */}
+          {/* 2-Column Landscape Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-            {/* Left: Peer-to-Peer 2-Player Network */}
+            {/* Left: Solo vs AI & Interactive Tutorial */}
             <section className="bg-[#0B1017]/95 border border-slate-800 rounded-md p-6 flex flex-col justify-between gap-5">
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
-                    <Users className="w-5 h-5 text-cyan-400" />
+                    <Cpu className="w-5 h-5 text-cyan-400" />
+                    <h2 className="text-lg font-semibold text-slate-100">
+                      Solo Match vs AI & Training
+                    </h2>
+                  </div>
+                  <span className="font-mono text-xs text-slate-500">
+                    Instant Play
+                  </span>
+                </div>
+
+                <p className="text-sm text-slate-400 leading-relaxed">
+                  Choose either side against an AI that plays by the exact same hidden-movement rules, or step through the calm, self-paced tutorial first.
+                </p>
+
+                <div className="space-y-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onStartSolo('hunters')}
+                    className="w-full min-h-[52px] px-5 rounded bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-mono text-sm font-bold tracking-wider transition-colors flex items-center justify-center gap-2.5"
+                  >
+                    <Crosshair className="w-4 h-4" />
+                    PLAY AS THE HUNTERS (VS AI)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onStartSolo('agent_x')}
+                    className="w-full min-h-[52px] px-5 rounded bg-rose-500/18 border border-rose-500/60 hover:bg-rose-500/28 text-rose-100 font-mono text-sm font-bold tracking-wider transition-colors flex items-center justify-center gap-2.5"
+                  >
+                    <EyeOff className="w-4 h-4" />
+                    PLAY AS AGENT X (VS AI)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onStartTutorial}
+                    className="w-full min-h-[52px] px-5 rounded bg-amber-500/12 border border-amber-400/50 hover:bg-amber-500/20 text-amber-200 font-mono text-sm font-semibold tracking-wider transition-colors flex items-center justify-center gap-2.5"
+                  >
+                    <GraduationCap className="w-4 h-4" />
+                    INTERACTIVE TUTORIAL
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-800/80 grid grid-cols-2 gap-3 text-xs font-mono text-slate-400">
+                <div className="flex items-center gap-2">
+                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                    <polygon points="12,3 21,12 12,21 3,12" fill="#083344" stroke="#22D3EE" strokeWidth="2" />
+                  </svg>
+                  <span>3 Hunters (A, B, C)</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+                    <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="#3F0A17" stroke="#F43F5E" strokeWidth="2" />
+                  </svg>
+                  <span>Agent X (Hidden)</span>
+                </div>
+              </div>
+            </section>
+
+            {/* Right: 2-Player WebRTC Network Match */}
+            <section className="bg-[#0B1017]/95 border border-slate-800 rounded-md p-6 flex flex-col justify-between gap-5">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Users className="w-5 h-5 text-rose-400" />
                     <h2 className="text-lg font-semibold text-slate-100">
                       2-Player Network Match
                     </h2>
@@ -208,17 +278,42 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </div>
 
                 <p className="text-sm text-slate-400 leading-relaxed">
-                  Host a direct encrypted room and share your 4-letter frequency code with a friend anywhere in the world—no server or account needed.
+                  Play a friend on another tablet or computer using a 4-letter room code. Pick your role below—your friend automatically plays the other side.
                 </p>
 
-                {/* Host / Waiting State */}
+                {/* Host Role Selector */}
+                {!isWaitingAsHost && (
+                  <div className="grid grid-cols-2 gap-2 p-1 rounded bg-[#070A0E] border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => onHostRoleChange('hunters')}
+                      className={`min-h-[42px] rounded font-mono text-xs font-bold transition-colors ${
+                        hostPreferredRole === 'hunters'
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'text-slate-400 hover:text-slate-100'
+                      }`}
+                    >
+                      Host as Hunters
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onHostRoleChange('agent_x')}
+                      className={`min-h-[42px] rounded font-mono text-xs font-bold transition-colors ${
+                        hostPreferredRole === 'agent_x'
+                          ? 'bg-rose-500 text-slate-950'
+                          : 'text-slate-400 hover:text-slate-100'
+                      }`}
+                    >
+                      Host as Agent X
+                    </button>
+                  </div>
+                )}
+
                 {isWaitingAsHost ? (
                   <div className="bg-[#070A0E] border border-cyan-500/40 rounded p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="font-mono text-xs text-cyan-300 flex items-center gap-2">
-                        <Radio className="w-4 h-4 animate-pulse" />
-                        {networkDetail || 'Waiting for opponent...'}
-                      </span>
+                    <div className="font-mono text-xs text-cyan-300 flex items-center gap-2">
+                      <Radio className="w-4 h-4 animate-pulse" />
+                      {networkDetail || 'Waiting for friend to join...'}
                     </div>
 
                     {hostedRoomCode && (
@@ -246,29 +341,26 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       </div>
                     )}
 
-                    <div className="pt-1">
-                      <button
-                        type="button"
-                        onClick={onCancelHost}
-                        className="min-h-[44px] px-4 rounded border border-slate-700 hover:bg-slate-800 text-xs font-mono text-slate-300 transition-colors"
-                      >
-                        Cancel Channel
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={onCancelHost}
+                      className="min-h-[44px] px-4 rounded border border-slate-700 hover:bg-slate-800 text-xs font-mono text-slate-300 transition-colors"
+                    >
+                      Cancel Room
+                    </button>
                   </div>
                 ) : (
                   <button
                     type="button"
                     onClick={onCreateNetwork}
                     disabled={isJoining}
-                    className="w-full min-h-[52px] px-5 rounded bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-mono text-sm font-bold tracking-wider transition-colors flex items-center justify-center gap-2"
+                    className="w-full min-h-[50px] px-5 rounded bg-slate-100 hover:bg-white disabled:opacity-50 text-slate-950 font-mono text-sm font-bold tracking-wider transition-colors"
                   >
                     CREATE NETWORK
                   </button>
                 )}
               </div>
 
-              {/* Divider + Join Existing Room */}
               <div className="pt-4 border-t border-slate-800/80 space-y-2.5">
                 <label
                   htmlFor="join-code-input"
@@ -305,69 +397,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     {networkDetail}
                   </p>
                 )}
-              </div>
-            </section>
-
-            {/* Right: Solo AI & Interactive Tutorial */}
-            <section className="bg-[#0B1017]/95 border border-slate-800 rounded-md p-6 flex flex-col justify-between gap-5">
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <Cpu className="w-5 h-5 text-rose-400" />
-                    <h2 className="text-lg font-semibold text-slate-100">
-                      Solo Operation & Training
-                    </h2>
-                  </div>
-                  <span className="font-mono text-xs text-slate-500">
-                    Instant Start
-                  </span>
-                </div>
-
-                <p className="text-sm text-slate-400 leading-relaxed">
-                  Test your strategy immediately against an adaptive AI adversary that respects Fog of War, builds fortifications, and runs covert ops—or complete our guided interactive training.
-                </p>
-
-                <div className="space-y-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={onStartSolo}
-                    className="w-full min-h-[52px] px-5 rounded bg-slate-100 hover:bg-white text-slate-950 font-mono text-sm font-bold tracking-wider transition-colors flex items-center justify-center gap-2.5"
-                  >
-                    <Cpu className="w-4 h-4" />
-                    SOLO SIMULATION VS AI
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onStartTutorial}
-                    className="w-full min-h-[52px] px-5 rounded bg-amber-500/12 border border-amber-400/50 hover:bg-amber-500/20 text-amber-200 font-mono text-sm font-semibold tracking-wider transition-colors flex items-center justify-center gap-2.5"
-                  >
-                    <GraduationCap className="w-4 h-4" />
-                    INTERACTIVE TUTORIAL
-                  </button>
-                </div>
-              </div>
-
-              {/* Compact Visual Legend Strip */}
-              <div className="pt-4 border-t border-slate-800/80 grid grid-cols-3 gap-3 text-xs font-mono text-slate-400">
-                <div className="flex items-center gap-2">
-                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="8" fill="#082A36" stroke="#22D3EE" strokeWidth="2" />
-                  </svg>
-                  <span className="truncate">Safe House</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                    <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="#082A36" stroke="#22D3EE" strokeWidth="2" />
-                  </svg>
-                  <span className="truncate">Intel Hub</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                    <polygon points="12,3 21,12 12,21 3,12" fill="#082A36" stroke="#22D3EE" strokeWidth="2" />
-                  </svg>
-                  <span className="truncate">Black Site</span>
-                </div>
               </div>
             </section>
           </div>

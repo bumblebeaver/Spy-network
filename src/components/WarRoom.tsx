@@ -1,100 +1,107 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Crosshair,
-  Eye,
+  Compass,
+  EyeOff,
+  FastForward,
   GraduationCap,
   LogOut,
   MessageSquare,
-  Radio,
+  Radar,
   RefreshCw,
-  Shield,
   Volume2,
   VolumeX,
   Wifi,
   WifiOff,
-  X,
 } from 'lucide-react';
 import { CommsSidebar } from './CommsSidebar';
 import { TacticalMap } from './TacticalMap';
 import { VictoryOverlay } from './VictoryOverlay';
+import {
+  computePossibleAgentXCities,
+  getNextRevealTurn,
+} from '../game/engine';
 import { TutorialStep } from '../game/tutorial';
 import {
+  AgentXGameState,
   ChatMessage,
-  CovertOpType,
-  DispatchRatio,
-  GAME_CONSTANTS,
   GameMode,
-  GameState,
-  PlayerId,
+  HunterUnit,
+  RoleId,
 } from '../game/types';
 import { NetworkStatus } from '../network/peerManager';
 
 interface WarRoomProps {
-  state: GameState;
-  viewer: PlayerId;
+  state: AgentXGameState;
+  viewerRole: RoleId;
   mode: GameMode;
   roomCode: string;
   networkStatus: NetworkStatus;
-  selectedNodeId: string | null;
-  dispatchRatio: DispatchRatio;
-  armedOp: Exclude<CovertOpType, 'sweep'> | null;
+  selectedHunterId: HunterUnit['id'] | null;
+  blackoutArmed: boolean;
+  doubleMoveArmed: boolean;
+  showPossibleZones: boolean;
   sidebarOpen: boolean;
   unreadChatCount: number;
   messages: ChatMessage[];
   muted: boolean;
   tutorialStep: TutorialStep | null;
   tutorialStepCompleted: boolean;
-  tutorialClockPaused: boolean;
   onTutorialContinue: () => void;
   onTutorialBack: () => void;
   onTutorialDismiss: () => void;
   onTutorialStartSolo: () => void;
-  onNodeTap: (nodeId: string) => void;
-  onBackgroundTap: () => void;
-  onSelectRatio: (ratio: DispatchRatio) => void;
-  onUpgradeNode: (cityId: string, spec: 'intel_hub' | 'black_site') => void;
-  onTriggerSweep: () => void;
-  onArmOp: (op: Exclude<CovertOpType, 'sweep'> | null) => void;
+  onSelectHunter: (hunterId: HunterUnit['id']) => void;
+  onCityTap: (cityId: string) => void;
+  onTriggerRadarScan: () => void;
+  onToggleBlackout: () => void;
+  onToggleDoubleMove: () => void;
+  onTogglePossibleZones: () => void;
   onToggleSidebar: () => void;
   onSendChat: (text: string) => void;
   onToggleMute: () => void;
   onOpenHelp: () => void;
   onReconnect: () => void;
-  onRematch: () => void;
+  onRematch: (swapRoles?: boolean) => void;
   onExitToLobby: () => void;
+}
+
+function formatTransitWord(t: string): string {
+  if (t === 'blackout') return '????';
+  return t.toUpperCase();
 }
 
 export const WarRoom: React.FC<WarRoomProps> = ({
   state,
-  viewer,
+  viewerRole,
   mode,
   roomCode,
   networkStatus,
-  selectedNodeId,
-  dispatchRatio,
-  armedOp,
+  selectedHunterId,
+  blackoutArmed,
+  doubleMoveArmed,
+  showPossibleZones,
   sidebarOpen,
   unreadChatCount,
   messages,
   muted,
   tutorialStep,
   tutorialStepCompleted,
-  tutorialClockPaused,
   onTutorialContinue,
   onTutorialBack,
   onTutorialDismiss,
   onTutorialStartSolo,
-  onNodeTap,
-  onBackgroundTap,
-  onSelectRatio,
-  onUpgradeNode,
-  onTriggerSweep,
-  onArmOp,
+  onSelectHunter,
+  onCityTap,
+  onTriggerRadarScan,
+  onToggleBlackout,
+  onToggleDoubleMove,
+  onTogglePossibleZones,
   onToggleSidebar,
   onSendChat,
   onToggleMute,
@@ -110,41 +117,41 @@ export const WarRoom: React.FC<WarRoomProps> = ({
     (networkStatus === 'disconnected' || networkStatus === 'error');
   const isReconnecting = isMultiplayer && networkStatus === 'reconnecting';
 
-  const myIntel = Math.floor(state.intel[viewer]);
-  const sweepRemainingSec = Math.max(
-    0,
-    Math.ceil((state.sweepUntil[viewer] - state.elapsedMs) / 1000)
+  const isMyTurn = state.status === 'playing' && state.activeTurn === viewerRole;
+  const nextReveal = getNextRevealTurn(state.turn);
+  const possibleCount = useMemo(
+    () =>
+      viewerRole === 'hunters' ? computePossibleAgentXCities(state).size : 0,
+    [viewerRole, state]
   );
-  const selectedNode = selectedNodeId ? state.nodes[selectedNodeId] : null;
-  const canUpgradeSelected =
-    selectedNode &&
-    selectedNode.owner === viewer &&
-    selectedNode.specialization === 'safe_house';
-  const selectedIsJammed =
-    selectedNode && selectedNode.jammedUntil > state.elapsedMs;
 
-  // Dynamic map node highlights for interactive tutorial
-  const dynamicHighlightNodeIds = (() => {
-    if (!tutorialStep || tutorialStepCompleted) return [];
-    if (tutorialStep.id === 'dispatch_capture') {
-      // If LONDON isn't selected yet, highlight LONDON first so the user knows to tap it before VIENNA/LISBON
-      if (!selectedNode || selectedNode.owner !== viewer) {
-        return ['L0'];
+  // Recent travel trail since Agent X's last sighting (displayed directly above the map!)
+  const trailSinceReveal = useMemo(() => {
+    if (!state.lastRevealedCityId) {
+      return state.travelLog.slice(-4);
+    }
+    let idx = -1;
+    for (let i = state.travelLog.length - 1; i >= 0; i--) {
+      if (state.travelLog[i].revealedCityId) {
+        idx = i;
+        break;
       }
-      return tutorialStep.highlightNodeIds;
     }
-    if (tutorialStep.id === 'upgrade') {
-      // Highlight all friendly Safe Houses until one is selected
-      if (canUpgradeSelected) return [];
-      return Object.values(state.nodes)
-        .filter((n) => n.owner === viewer && n.specialization === 'safe_house')
-        .map((n) => n.id);
+    return idx >= 0 ? state.travelLog.slice(idx + 1) : [];
+  }, [state.travelLog, state.lastRevealedCityId]);
+
+  const selectedHunter =
+    state.hunters.find((h) => h.id === selectedHunterId) || null;
+  const remainingHuntersCount = state.hunters.filter(
+    (h) => !h.movedThisTurn
+  ).length;
+
+  const dynamicHighlightCityIds = (() => {
+    if (!tutorialStep || tutorialStepCompleted) return [];
+    if (tutorialStep.id === 'move_hunter') {
+      return ['PAR', 'BER', 'VIE', 'PRG', 'ZUR'];
     }
-    if (tutorialStep.id === 'offensive_ops') {
-      // Only highlight MOSCOW after they arm Signal Jam or Double Agent
-      return armedOp ? ['R0'] : [];
-    }
-    return tutorialStep.highlightNodeIds;
+    return tutorialStep.highlightCityIds;
   })();
 
   const canAdvanceTutorial =
@@ -154,11 +161,10 @@ export const WarRoom: React.FC<WarRoomProps> = ({
 
   return (
     <div className="h-dvh w-screen overflow-hidden bg-[#070A0E] text-slate-100 flex">
-      {/* Main Tactical Arena (~72% width when sidebar open on landscape tablets) */}
+      {/* Main Tactical Arena */}
       <div className="flex-1 min-w-0 h-full flex flex-col relative">
-        {/* Top Slim Tactical Header */}
+        {/* Top Slim Header */}
         <header className="h-14 px-3 md:px-5 border-b border-slate-800/90 bg-[#0A0E14] flex items-center justify-between gap-3 shrink-0 z-20">
-          {/* Left: Brand & Side Identity */}
           <div className="flex items-center gap-3 min-w-0">
             <span
               className="text-xl font-bold tracking-wider text-slate-100 whitespace-nowrap shrink-0"
@@ -171,48 +177,49 @@ export const WarRoom: React.FC<WarRoomProps> = ({
             </span>
             <span
               className={`font-mono text-xs font-semibold whitespace-nowrap truncate ${
-                viewer === 'cyan' ? 'text-cyan-300' : 'text-rose-400'
+                viewerRole === 'hunters' ? 'text-cyan-300' : 'text-rose-400'
               }`}
             >
-              {viewer === 'cyan' ? 'CYAN' : 'CRIMSON'} · {state.codenames[viewer]}
+              {viewerRole === 'hunters' ? 'HUNTERS' : 'AGENT X'} ·{' '}
+              {state.codenames[viewerRole]}
             </span>
 
-            {/* Real WebRTC Connection Status (Multiplayer Only) */}
+            <span className="hidden md:inline text-slate-700" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden md:inline font-mono text-xs text-slate-200 tabular-nums whitespace-nowrap">
+              Turn {state.turn}/{state.maxTurns}
+              {nextReveal ? ` · Reveal T${nextReveal}` : ''}
+            </span>
+
             {isMultiplayer && (
-              <div className="hidden md:flex items-center gap-2 pl-2 border-l border-slate-800 font-mono text-xs whitespace-nowrap shrink-0">
+              <div className="hidden lg:flex items-center gap-1.5 pl-2 border-l border-slate-800 font-mono text-xs whitespace-nowrap shrink-0">
                 {isDisconnected ? (
-                  <span className="flex items-center gap-1.5 text-rose-400">
+                  <span className="flex items-center gap-1 text-rose-400">
                     <WifiOff className="w-3.5 h-3.5" />
-                    Disconnected
+                    Offline
                   </span>
                 ) : isReconnecting ? (
-                  <span className="flex items-center gap-1.5 text-amber-300">
+                  <span className="flex items-center gap-1 text-amber-300">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                     Reconnecting
                   </span>
                 ) : (
-                  <span className="flex items-center gap-1.5 text-emerald-400">
+                  <span className="flex items-center gap-1 text-emerald-400">
                     <Wifi className="w-3.5 h-3.5" />
                     Room {roomCode}
                   </span>
                 )}
               </div>
             )}
-
-            {mode === 'tutorial' && (
-              <span className="hidden md:inline font-mono text-xs text-amber-300 pl-2 border-l border-slate-800 whitespace-nowrap">
-                Tutorial {tutorialClockPaused ? '· Paused' : '· Live'}
-              </span>
-            )}
           </div>
 
-          {/* Right: Utility Controls (All >= 44px touch targets) */}
+          {/* Right Utility Controls */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenHelp}
               className="min-h-[44px] px-3.5 rounded border border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-xs font-mono font-semibold text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
-              title="Field Manual & Beginner Help"
             >
               <BookOpen className="w-4 h-4 text-cyan-400" />
               <span className="hidden sm:inline">Help</span>
@@ -223,7 +230,6 @@ export const WarRoom: React.FC<WarRoomProps> = ({
               onClick={onToggleMute}
               className="min-w-[44px] min-h-[44px] rounded border border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-slate-200 flex items-center justify-center transition-colors"
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-              title={muted ? 'Unmute audio' : 'Mute audio'}
             >
               {muted ? (
                 <VolumeX className="w-4 h-4 text-rose-400" />
@@ -240,10 +246,10 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                   ? 'border-cyan-500/50 bg-cyan-500/12 text-cyan-200'
                   : 'border-slate-700/80 bg-[#0E141E] hover:bg-slate-800 text-slate-200'
               }`}
-              aria-label="Toggle Encrypted Comms Sidebar"
+              aria-label="Toggle Travel Log and Chat Sidebar"
             >
               <MessageSquare className="w-4 h-4" />
-              <span className="hidden sm:inline">Comms</span>
+              <span className="hidden sm:inline">Log & Chat</span>
               {!sidebarOpen && unreadChatCount > 0 && (
                 <span className="ml-0.5 px-1.5 py-0.5 rounded bg-rose-500 text-[10px] font-bold text-white tabular-nums leading-none">
                   {unreadChatCount > 9 ? '9+' : unreadChatCount}
@@ -263,9 +269,9 @@ export const WarRoom: React.FC<WarRoomProps> = ({
           </div>
         </header>
 
-        {/* Connection Lost / Reconnect Banner */}
+        {/* Connection Lost Banner */}
         {(isDisconnected || isReconnecting) && (
-          <div className="px-4 py-2.5 bg-rose-950/90 border-b border-rose-500/50 flex items-center justify-between gap-3 shrink-0 z-20">
+          <div className="px-4 py-2 bg-rose-950/90 border-b border-rose-500/50 flex items-center justify-between gap-3 shrink-0 z-20">
             <div className="flex items-center gap-2 font-mono text-xs text-rose-100">
               <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
               <span>
@@ -278,17 +284,82 @@ export const WarRoom: React.FC<WarRoomProps> = ({
               type="button"
               onClick={onReconnect}
               disabled={isReconnecting}
-              className="min-h-[40px] px-4 rounded bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-slate-950 font-mono text-xs font-bold tracking-wider flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-4 rounded bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-slate-950 font-mono text-xs font-bold whitespace-nowrap shrink-0"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isReconnecting ? 'animate-spin' : ''}`}
-              />
               Reconnect
             </button>
           </div>
         )}
 
-        {/* Interactive Tutorial Guided Banner (Self-Paced) */}
+        {/* Always-Visible Turn & Sighting Strip (Nothing Hidden in Sidebar!) */}
+        <div className="px-3 md:px-5 py-2 border-b border-slate-800/80 bg-[#080C12] flex flex-wrap items-center justify-between gap-2.5 shrink-0 z-10">
+          {/* Active Turn Indicator */}
+          <div className="flex items-center gap-2.5 font-mono text-xs min-w-0">
+            <span
+              className={`font-bold whitespace-nowrap ${
+                isMyTurn
+                  ? viewerRole === 'hunters'
+                    ? 'text-cyan-300'
+                    : 'text-rose-400'
+                  : 'text-slate-400'
+              }`}
+            >
+              {state.status === 'finished'
+                ? 'OPERATION COMPLETE'
+                : isMyTurn
+                  ? viewerRole === 'hunters'
+                    ? `YOUR TURN · MOVE ${remainingHuntersCount} AGENT${remainingHuntersCount > 1 ? 'S' : ''}`
+                    : state.agentXDoubleMoveActive
+                      ? 'YOUR TURN · DOUBLE MOVE STEP 2'
+                      : 'YOUR TURN · MOVE AGENT X'
+                  : state.activeTurn === 'agent_x'
+                    ? 'AGENT X IS MOVING...'
+                    : 'HUNTERS ARE CLOSING IN...'}
+            </span>
+          </div>
+
+          {/* Agent X Last Sighting & Trail Clues */}
+          <div className="flex items-center gap-3 flex-wrap font-mono text-xs">
+            <div className="flex items-center gap-1.5 text-slate-300">
+              <span className="text-slate-500">Trail:</span>
+              {state.lastRevealedCityId ? (
+                <span className="text-rose-300 font-semibold">
+                  {state.nodes[state.lastRevealedCityId]?.name} (T
+                  {state.lastRevealedTurn})
+                </span>
+              ) : (
+                <span className="text-slate-400">
+                  Unseen until Turn 3
+                </span>
+              )}
+              {trailSinceReveal.length > 0 && (
+                <span className="text-amber-300">
+                  → {trailSinceReveal.map((e) => formatTransitWord(e.transit)).join(' → ')}
+                </span>
+              )}
+            </div>
+
+            {viewerRole === 'hunters' && state.lastRevealedCityId && (
+              <button
+                type="button"
+                onClick={onTogglePossibleZones}
+                className={`min-h-[36px] px-2.5 rounded border font-mono text-[11px] font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                  tutorialStep?.highlightControl === 'zones' &&
+                  !tutorialStepCompleted
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                    : showPossibleZones
+                      ? 'border-amber-400/70 bg-amber-500/15 text-amber-200'
+                      : 'border-slate-700 bg-[#0E141E] hover:bg-slate-800 text-slate-300'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5" />
+                Possible Zones ({possibleCount})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Self-Paced Interactive Tutorial Banner */}
         {tutorialStep && (
           <div
             className={`px-4 py-3 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 z-20 transition-colors ${
@@ -318,44 +389,12 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                   <span className="text-slate-100 font-semibold">
                     {tutorialStep.title}
                   </span>
-                  <span className="text-slate-600">·</span>
-                  <span className="text-slate-400">
-                    {tutorialClockPaused ? 'Clock paused' : 'Squad in flight'}
-                  </span>
                 </div>
-
                 <p className="text-xs sm:text-sm text-slate-200 leading-snug">
                   {tutorialStepCompleted && tutorialStep.completedMessage
                     ? tutorialStep.completedMessage
                     : tutorialStep.instruction}
                 </p>
-
-                {/* Live Sub-Hint for Multi-Tap Steps */}
-                {!tutorialStepCompleted && tutorialStep.id === 'dispatch_capture' && (
-                  <p className="font-mono text-xs text-amber-300">
-                    {state.squads.some((s) => s.owner === viewer)
-                      ? 'Squad dispatched! Watch it travel along the dotted flight path to capture the city...'
-                      : !selectedNode || selectedNode.owner !== viewer
-                        ? 'Action: First tap LONDON (highlighted in amber) to select it.'
-                        : 'Action: LONDON is selected—now tap VIENNA or LISBON to dispatch your squad.'}
-                  </p>
-                )}
-
-                {!tutorialStepCompleted && tutorialStep.id === 'upgrade' && (
-                  <p className="font-mono text-xs text-amber-300">
-                    {canUpgradeSelected
-                      ? `Action: ${selectedNode.name} is selected! Tap "Intel Hub · 15" or "Black Site · 15" in the bar at the bottom of the map.`
-                      : 'Action: First tap any Cyan Safe House (like LONDON) on the map to open its Upgrade Bar.'}
-                  </p>
-                )}
-
-                {!tutorialStepCompleted && tutorialStep.id === 'offensive_ops' && (
-                  <p className="font-mono text-xs text-amber-300">
-                    {armedOp
-                      ? `Action: ${armedOp === 'signal_jam' ? 'Signal Jam' : 'Double Agent'} is armed—now tap MOSCOW (Crimson HQ on the far right).`
-                      : 'Action: Tap "Signal Jam · 20" or "Double Agent · 25" in the bottom-right Covert Ops bar.'}
-                  </p>
-                )}
               </div>
             </div>
 
@@ -393,14 +432,14 @@ export const WarRoom: React.FC<WarRoomProps> = ({
                     onClick={onTutorialStartSolo}
                     className="min-h-[44px] px-4 rounded bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-mono text-xs font-bold whitespace-nowrap"
                   >
-                    Play Solo vs AI
+                    Start Full Match vs AI
                   </button>
                   <button
                     type="button"
                     onClick={onTutorialDismiss}
                     className="min-h-[44px] px-3.5 rounded border border-slate-600 hover:bg-slate-800 text-slate-200 font-mono text-xs whitespace-nowrap"
                   >
-                    Free Practice Here
+                    Keep Playing Here
                   </button>
                 </>
               )}
@@ -412,243 +451,163 @@ export const WarRoom: React.FC<WarRoomProps> = ({
         <div className="flex-1 min-h-0 relative overflow-hidden">
           <TacticalMap
             state={state}
-            viewer={viewer}
-            selectedNodeId={selectedNodeId}
-            armedOp={armedOp}
-            highlightNodeIds={dynamicHighlightNodeIds}
-            onNodeTap={onNodeTap}
-            onBackgroundTap={onBackgroundTap}
+            viewerRole={viewerRole}
+            selectedHunterId={selectedHunterId}
+            showPossibleZones={showPossibleZones}
+            highlightCityIds={dynamicHighlightCityIds}
+            onCityTap={onCityTap}
           />
 
-          {/* Active Covert Op Targeting Banner */}
-          {armedOp && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 bg-[#17120A]/95 border border-amber-400/70 rounded px-4 py-2 flex items-center gap-3 shadow-lg">
-              <span className="font-mono text-xs font-semibold text-amber-200 whitespace-nowrap">
-                {armedOp === 'signal_jam'
-                  ? 'Select an enemy city to Signal Jam (10s)'
-                  : 'Select an enemy city to insert Double Agent'}
-              </span>
-              <button
-                type="button"
-                onClick={() => onArmOp(null)}
-                className="min-h-[36px] px-2.5 rounded border border-amber-400/50 hover:bg-amber-400/20 text-amber-200 font-mono text-xs flex items-center gap-1"
-              >
-                <X className="w-3.5 h-3.5" />
-                Cancel
-              </button>
-            </div>
-          )}
-
-          {/* Contextual Selected Node Upgrade Bar */}
-          {selectedNode && selectedNode.owner === viewer && !armedOp && (
+          {/* Latest Radar Scan Floating Readout (visible when scan just ran this turn) */}
+          {state.lastScanResult && state.lastScanResult.turn === state.turn && (
             <div
-              className={`absolute bottom-3 left-1/2 -translate-x-1/2 z-10 max-w-[96%] bg-[#0B1018]/95 border rounded px-3.5 py-2 flex flex-wrap items-center justify-center gap-3 ${
-                tutorialStep?.highlightControl === 'upgrade' &&
-                !tutorialStepCompleted &&
-                canUpgradeSelected
-                  ? 'border-amber-400 shadow-[0_0_24px_rgba(245,158,11,0.3)]'
-                  : 'border-slate-700/90'
+              className={`absolute top-3 left-1/2 -translate-x-1/2 z-10 px-4 py-2 rounded border font-mono text-xs font-semibold shadow-lg ${
+                state.lastScanResult.detectedNearby
+                  ? 'bg-[#1C1207]/95 border-amber-400 text-amber-200'
+                  : 'bg-[#0B121D]/95 border-cyan-500/50 text-cyan-200'
               }`}
             >
-              <div className="font-mono text-xs whitespace-nowrap flex items-center gap-2">
-                <span
-                  className={`font-bold ${
-                    viewer === 'cyan' ? 'text-cyan-300' : 'text-rose-400'
-                  }`}
-                >
-                  {selectedNode.name}
-                </span>
-                <span className="text-slate-500">·</span>
-                <span className="text-slate-300 tabular-nums">
-                  {Math.floor(selectedNode.operatives)} ops
-                </span>
-                {selectedIsJammed && (
-                  <>
-                    <span className="text-slate-500">·</span>
-                    <span className="text-amber-300 font-semibold">
-                      SIGNAL JAMMED
-                    </span>
-                  </>
-                )}
-              </div>
-
-              {canUpgradeSelected ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={myIntel < GAME_CONSTANTS.UPGRADE_COST}
-                    onClick={() => onUpgradeNode(selectedNode.id, 'intel_hub')}
-                    className={`min-h-[44px] px-3 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                      tutorialStep?.highlightControl === 'upgrade' &&
-                      !tutorialStepCompleted
-                        ? 'border-amber-400 bg-amber-500/25 hover:bg-amber-500/35 text-amber-100'
-                        : myIntel >= GAME_CONSTANTS.UPGRADE_COST
-                          ? 'border-cyan-400/60 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-100'
-                          : 'border-slate-700 bg-slate-900/60 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    Intel Hub · {GAME_CONSTANTS.UPGRADE_COST}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={myIntel < GAME_CONSTANTS.UPGRADE_COST}
-                    onClick={() => onUpgradeNode(selectedNode.id, 'black_site')}
-                    className={`min-h-[44px] px-3 rounded border font-mono text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                      tutorialStep?.highlightControl === 'upgrade' &&
-                      !tutorialStepCompleted
-                        ? 'border-amber-400 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100'
-                        : myIntel >= GAME_CONSTANTS.UPGRADE_COST
-                          ? 'border-slate-500/70 bg-slate-800/80 hover:bg-slate-700/80 text-slate-100'
-                          : 'border-slate-700 bg-slate-900/60 text-slate-500 cursor-not-allowed'
-                    }`}
-                  >
-                    <Shield className="w-3.5 h-3.5" />
-                    Black Site · {GAME_CONSTANTS.UPGRADE_COST}
-                  </button>
-                </div>
-              ) : (
-                <span className="font-mono text-xs text-slate-400 whitespace-nowrap">
-                  {selectedNode.specialization === 'intel_hub'
-                    ? 'Intelligence Hub (2x Intel · 2-Hop Vision)'
-                    : 'Black Site (1.5x Defense)'}
-                </span>
-              )}
+              {state.lastScanResult.detectedNearby
+                ? `RADAR PING: Agent X is 1 hop from Agent ${state.lastScanResult.agentLabel}!`
+                : 'RADAR SCAN CLEAR: Agent X is not adjacent to any Hunter.'}
             </div>
           )}
         </div>
 
-        {/* Bottom Command Deck (Dispatch Strength + Covert Ops Bar) */}
+        {/* Bottom Command Deck (ZERO CURRENCY — Pure Tactical Controls!) */}
         <footer className="px-3 md:px-5 py-2.5 border-t border-slate-800/90 bg-[#0A0E14] flex flex-wrap items-center justify-between gap-3 shrink-0 z-20">
-          {/* Left: 25% / 50% / 100% Dispatch Toggle */}
-          <div className="flex items-center gap-2">
-            <span className="hidden xl:inline font-mono text-[11px] text-slate-400 mr-1 whitespace-nowrap">
-              Strength
-            </span>
-            <div
-              className={`inline-flex items-center p-1 rounded bg-[#070A0E] border ${
-                tutorialStep?.highlightControl === 'dispatch' &&
-                !tutorialStepCompleted
-                  ? 'border-amber-400 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
-                  : 'border-slate-800'
-              }`}
-              role="group"
-              aria-label="Dispatch strength percentage"
-            >
-              {([0.25, 0.5, 1] as DispatchRatio[]).map((ratio) => {
-                const active = dispatchRatio === ratio;
-                const label = `${Math.round(ratio * 100)}%`;
-                return (
-                  <button
-                    key={ratio}
-                    type="button"
-                    onClick={() => onSelectRatio(ratio)}
-                    className={`min-w-[54px] min-h-[44px] px-3 rounded font-mono text-xs font-bold tabular-nums transition-colors whitespace-nowrap ${
-                      active
-                        ? viewer === 'cyan'
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'bg-rose-500 text-slate-950'
-                        : 'text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right: Covert Ops Bar */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Compact inline Intel readout when sidebar is collapsed */}
-            {!sidebarOpen && (
-              <div className="font-mono text-xs font-bold text-cyan-300 tabular-nums px-2 whitespace-nowrap">
-                Intel: {myIntel}
+          {viewerRole === 'hunters' ? (
+            <>
+              {/* 3 Hunter Agent Selector Buttons */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {state.hunters.map((h) => {
+                  const isSelected = selectedHunter?.id === h.id && isMyTurn;
+                  const cityName = state.nodes[h.cityId]?.name || h.cityId;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      disabled={!isMyTurn || h.movedThisTurn}
+                      onClick={() => onSelectHunter(h.id)}
+                      className={`min-h-[48px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                        h.movedThisTurn
+                          ? 'border-slate-800 bg-[#090D13] text-slate-500'
+                          : isSelected
+                            ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                            : 'border-slate-700 bg-[#0E141E] hover:bg-slate-800 text-slate-200'
+                      }`}
+                    >
+                      <span
+                        className={`w-5 h-5 rounded-sm flex items-center justify-center text-[11px] font-bold ${
+                          h.movedThisTurn
+                            ? 'bg-slate-800 text-slate-500'
+                            : isSelected
+                              ? 'bg-cyan-400 text-slate-950'
+                              : 'bg-cyan-500/20 text-cyan-300'
+                        }`}
+                      >
+                        {h.movedThisTurn ? <Check className="w-3.5 h-3.5" /> : h.code}
+                      </span>
+                      <span>{cityName}</span>
+                    </button>
+                  );
+                })}
               </div>
-            )}
 
-            <button
-              type="button"
-              disabled={myIntel < GAME_CONSTANTS.SWEEP_COST}
-              onClick={onTriggerSweep}
-              className={`min-h-[48px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
-                tutorialStep?.highlightControl === 'sweep' &&
-                !tutorialStepCompleted
-                  ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
-                  : sweepRemainingSec > 0
-                    ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
-                    : myIntel >= GAME_CONSTANTS.SWEEP_COST
-                      ? 'border-cyan-500/45 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-200'
-                      : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
-              }`}
-            >
-              <Eye className="w-4 h-4 shrink-0" />
-              <span>
-                {sweepRemainingSec > 0
-                  ? `Sweep Active (${sweepRemainingSec}s)`
-                  : `Sweep · ${GAME_CONSTANTS.SWEEP_COST}`}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={
-                armedOp !== 'signal_jam' &&
-                myIntel < GAME_CONSTANTS.SIGNAL_JAM_COST
-              }
-              onClick={() =>
-                onArmOp(armedOp === 'signal_jam' ? null : 'signal_jam')
-              }
-              className={`min-h-[48px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
-                armedOp === 'signal_jam'
-                  ? 'border-amber-400 bg-amber-400 text-slate-950 font-bold'
-                  : tutorialStep?.highlightControl === 'offensive_ops' &&
-                      !tutorialStepCompleted &&
-                      !armedOp
+              {/* Hunter Radar Scan Tool (Limited uses, no currency) */}
+              <button
+                type="button"
+                disabled={!isMyTurn || state.hunterScansLeft <= 0}
+                onClick={onTriggerRadarScan}
+                className={`min-h-[48px] px-4 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  tutorialStep?.highlightControl === 'scan' &&
+                  !tutorialStepCompleted
                     ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
-                    : myIntel >= GAME_CONSTANTS.SIGNAL_JAM_COST
-                      ? 'border-amber-500/45 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200'
+                    : isMyTurn && state.hunterScansLeft > 0
+                      ? 'border-cyan-500/50 bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-200'
                       : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
-              }`}
-            >
-              <Radio className="w-4 h-4 shrink-0" />
-              <span>Signal Jam · {GAME_CONSTANTS.SIGNAL_JAM_COST}</span>
-            </button>
+                }`}
+              >
+                <Radar className="w-4 h-4 shrink-0" />
+                <span>Radar Scan ({state.hunterScansLeft} left)</span>
+              </button>
+            </>
+          ) : (
+            <>
+              {/* Agent X Status Prompt */}
+              <div className="font-mono text-xs text-slate-200 flex items-center gap-2">
+                <span className="text-rose-400 font-bold">
+                  {state.nodes[state.agentXCityId]?.name}
+                </span>
+                <span className="text-slate-600">·</span>
+                <span className="text-slate-400">
+                  {isMyTurn
+                    ? state.agentXDoubleMoveActive
+                      ? 'Tap your 2nd destination city'
+                      : 'Tap any glowing connected city to move'
+                    : 'Waiting for Hunters to finish their turn...'}
+                </span>
+              </div>
 
-            <button
-              type="button"
-              disabled={
-                armedOp !== 'double_agent' &&
-                myIntel < GAME_CONSTANTS.DOUBLE_AGENT_COST
-              }
-              onClick={() =>
-                onArmOp(armedOp === 'double_agent' ? null : 'double_agent')
-              }
-              className={`min-h-[48px] px-3.5 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
-                armedOp === 'double_agent'
-                  ? 'border-amber-400 bg-amber-400 text-slate-950 font-bold'
-                  : tutorialStep?.highlightControl === 'offensive_ops' &&
-                      !tutorialStepCompleted &&
-                      !armedOp
-                    ? 'border-amber-400 bg-amber-500/25 text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.3)]'
-                    : myIntel >= GAME_CONSTANTS.DOUBLE_AGENT_COST
-                      ? 'border-rose-500/50 bg-rose-500/12 hover:bg-rose-500/22 text-rose-200'
-                      : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
-              }`}
-            >
-              <Crosshair className="w-4 h-4 shrink-0" />
-              <span>Double Agent · {GAME_CONSTANTS.DOUBLE_AGENT_COST}</span>
-            </button>
-          </div>
+              {/* Agent X Gadgets (Blackout & Double Move — Limited Tokens, Zero Currency) */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={!isMyTurn || state.agentXBlackoutsLeft <= 0}
+                  onClick={onToggleBlackout}
+                  className={`min-h-[48px] px-4 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                    blackoutArmed
+                      ? 'border-amber-400 bg-amber-400 text-slate-950 font-bold'
+                      : isMyTurn && state.agentXBlackoutsLeft > 0
+                        ? 'border-amber-500/50 bg-amber-500/12 hover:bg-amber-500/22 text-amber-200'
+                        : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <EyeOff className="w-4 h-4 shrink-0" />
+                  <span>
+                    {blackoutArmed
+                      ? `Blackout Armed (${state.agentXBlackoutsLeft})`
+                      : `Blackout (${state.agentXBlackoutsLeft} left)`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={
+                    !isMyTurn ||
+                    state.agentXDoubleMoveActive ||
+                    state.agentXDoubleMovesLeft <= 0
+                  }
+                  onClick={onToggleDoubleMove}
+                  className={`min-h-[48px] px-4 rounded border font-mono text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap ${
+                    doubleMoveArmed || state.agentXDoubleMoveActive
+                      ? 'border-rose-400 bg-rose-500 text-slate-950 font-bold'
+                      : isMyTurn && state.agentXDoubleMovesLeft > 0
+                        ? 'border-rose-500/50 bg-rose-500/12 hover:bg-rose-500/22 text-rose-200'
+                        : 'border-slate-800 bg-[#0C1118] text-slate-500 cursor-not-allowed'
+                  }`}
+                >
+                  <FastForward className="w-4 h-4 shrink-0" />
+                  <span>
+                    {state.agentXDoubleMoveActive
+                      ? 'Double Move: Step 2'
+                      : doubleMoveArmed
+                        ? `Double Move Armed (${state.agentXDoubleMovesLeft})`
+                        : `Double Move (${state.agentXDoubleMovesLeft} left)`}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </footer>
       </div>
 
-      {/* Right-Hand Collapsible Encrypted Comms Sidebar (~28% width on landscape tablets) */}
+      {/* Collapsible Travel Log & Live Chat Sidebar */}
       {sidebarOpen && (
-        <div className="fixed inset-y-0 right-0 z-30 w-[85vw] max-w-[360px] lg:static lg:w-[28%] lg:min-w-[290px] lg:max-w-[390px] h-full shrink-0 shadow-2xl lg:shadow-none">
+        <div className="fixed inset-y-0 right-0 z-30 w-[85vw] max-w-[360px] lg:static lg:w-[27%] lg:min-w-[285px] lg:max-w-[375px] h-full shrink-0 shadow-2xl lg:shadow-none">
           <CommsSidebar
             state={state}
-            viewer={viewer}
+            viewerRole={viewerRole}
             mode={mode}
             messages={messages}
             onSendChat={onSendChat}
@@ -657,10 +616,10 @@ export const WarRoom: React.FC<WarRoomProps> = ({
         </div>
       )}
 
-      {/* Match Victory / Debrief Overlay */}
+      {/* Match Debrief Overlay */}
       <VictoryOverlay
         state={state}
-        viewer={viewer}
+        viewerRole={viewerRole}
         mode={mode}
         onRematch={onRematch}
         onReturnToLobby={onExitToLobby}
